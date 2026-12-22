@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -82,7 +89,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.compose.foundation.rememberScrollState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.AppContainer
@@ -94,6 +100,7 @@ import com.example.domain.model.SortOption
 import com.example.ui.components.EmptyDocumentsState
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import java.io.File
 
@@ -199,9 +206,20 @@ fun WorkspaceScreen(
                                 label = {
                                     val summary = draftConfig?.let { cfg ->
                                         val sizeTag = cfg.pageSize.label.substringBefore(" ")
-                                        "$sizeTag • ${cfg.compressionTier.label}"
+                                        val nup = (cfg.effectiveCols * cfg.effectiveRows).coerceAtLeast(1)
+                                        if (nup > 1) "$sizeTag • ${cfg.compressionTier.label} • $nup/sheet"
+                                        else "$sizeTag • ${cfg.compressionTier.label}"
                                     } ?: "PDF Options"
-                                    Text(summary)
+                                    AnimatedContent(
+                                        targetState = summary,
+                                        transitionSpec = {
+                                            fadeIn(tween(180, easing = DeloMotion.AppleEase))
+                                                .togetherWith(fadeOut(tween(130, easing = DeloMotion.AppleEase)))
+                                        },
+                                        label = "workspace_options_summary"
+                                    ) { textVal ->
+                                        Text(textVal)
+                                    }
                                 },
                                 modifier = Modifier.testTag("workspace_pdf_options")
                             )
@@ -252,10 +270,26 @@ fun WorkspaceScreen(
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Convert to PDF (${images.size} page${if (images.size == 1) "" else "s"})",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            val nup = draftConfig?.let { (it.effectiveCols * it.effectiveRows).coerceAtLeast(1) } ?: 1
+                            val ctaLabel = if (nup > 1) {
+                                val sheets = ((images.size + nup - 1) / nup).coerceAtLeast(1)
+                                "Convert to PDF ($sheets sheet${if (sheets == 1) "" else "s"} • $nup/sheet)"
+                            } else {
+                                "Convert to PDF (${images.size} page${if (images.size == 1) "" else "s"})"
+                            }
+                            AnimatedContent(
+                                targetState = ctaLabel,
+                                transitionSpec = {
+                                    fadeIn(tween(180, easing = DeloMotion.AppleEase))
+                                        .togetherWith(fadeOut(tween(130, easing = DeloMotion.AppleEase)))
+                                },
+                                label = "workspace_cta_label"
+                            ) { labelText ->
+                                Text(
+                                    text = labelText,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
                     }
                     }
@@ -302,17 +336,36 @@ fun WorkspaceScreen(
                 ) {
                     itemsIndexed(images, key = { _, item -> item.id }) { index, item ->
                         val isDragging = draggedId == item.id
+                        val dragScale by animateFloatAsState(
+                            targetValue = if (isDragging) 1.05f else 1f,
+                            animationSpec = DeloMotion.snappySpring(),
+                            label = "workspace_drag_scale"
+                        )
+                        val animatedRotation by animateFloatAsState(
+                            targetValue = item.editConfig.rotationDegrees.toFloat(),
+                            animationSpec = DeloMotion.snappySpring(),
+                            label = "workspace_item_rotation"
+                        )
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (!isDragging) {
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(220, easing = DeloMotion.AppleEase),
+                                            placementSpec = DeloMotion.snappySpring(),
+                                            fadeOutSpec = tween(160, easing = DeloMotion.AppleEase)
+                                        )
+                                    } else Modifier
+                                )
                                 .zIndex(if (isDragging) 10f else 0f)
                                 .graphicsLayer {
                                     if (isDragging) {
                                         translationX = dragOffset.x
                                         translationY = dragOffset.y
-                                        scaleX = 1.04f
-                                        scaleY = 1.04f
                                     }
+                                    scaleX = dragScale
+                                    scaleY = dragScale
                                 }
                                 .onGloballyPositioned { coords ->
                                     itemBounds[item.id] = coords.boundsInWindow()
@@ -376,7 +429,7 @@ fun WorkspaceScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
-                                                rotationZ = item.editConfig.rotationDegrees.toFloat()
+                                                rotationZ = animatedRotation
                                                 scaleX = if (item.editConfig.flipHorizontal) -1f else 1f
                                                 scaleY = if (item.editConfig.flipVertical) -1f else 1f
                                             },

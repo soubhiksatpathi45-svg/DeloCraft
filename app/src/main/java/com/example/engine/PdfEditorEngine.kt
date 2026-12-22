@@ -11,10 +11,15 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import com.example.data.local.StorageHelper
 import com.example.domain.model.CompressionTier
+import com.example.domain.model.PageOrientationOption
+import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PagesPerSheetConfig
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.PdfPageStroke
 import com.example.domain.model.PdfSignaturePlacement
 import com.example.domain.model.PdfTextAnnotation
+import com.example.domain.model.SheetOrderOption
+import com.tom_roush.pdfbox.multipdf.LayerUtility
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -26,6 +31,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,17 +59,26 @@ class PdfEditorEngine(
         doc: PdfDocument,
         password: String?
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val sourceTemp = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF file.")
             val unlockedTemp = storageHelper.createTempFile("unlocked_", ".pdf")
-            PDDocument.load(sourceTemp, password ?: "", memSetting()).use { pd ->
-                if (pd.isEncrypted) {
-                    pd.isAllSecurityToBeRemoved = true
+            try {
+                PDDocument.load(sourceTemp, password ?: "", memSetting()).use { pd ->
+                    if (pd.isEncrypted) {
+                        pd.isAllSecurityToBeRemoved = true
+                    }
+                    pd.save(unlockedTemp)
                 }
-                pd.save(unlockedTemp)
+                unlockedTemp
+            } catch (t: Throwable) {
+                unlockedTemp.delete()
+                throw t
+            } finally {
+                if (storageHelper.isTempMaterializedFile(sourceTemp)) {
+                    sourceTemp.delete()
+                }
             }
-            unlockedTemp
         }
     }
 
@@ -76,14 +91,15 @@ class PdfEditorEngine(
         saveAsCopy: Boolean,
         copyName: String? = null
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF file.")
             val outTemp = storageHelper.createTempFile("annotated_", ".pdf")
 
-            val pageCount: Int
-            val wasLocked: Boolean
-            PDDocument.load(srcFile, password ?: "", memSetting()).use { pd ->
+            try {
+                val pageCount: Int
+                val wasLocked: Boolean
+                PDDocument.load(srcFile, password ?: "", memSetting()).use { pd ->
                 wasLocked = pd.isEncrypted
                 if (pd.isEncrypted) {
                     pd.isAllSecurityToBeRemoved = true
@@ -214,7 +230,9 @@ class PdfEditorEngine(
                             )
                             val drawX = min(topLeft.first, botRight.first)
                             val drawY = min(topLeft.second, botRight.second)
-                            cs.drawImage(pdImg, drawX, drawY, sigW, sigH)
+                            val drawW = kotlin.math.abs(botRight.first - topLeft.first).coerceAtLeast(8f)
+                            val drawH = kotlin.math.abs(botRight.second - topLeft.second).coerceAtLeast(8f)
+                            cs.drawImage(pdImg, drawX, drawY, drawW, drawH)
                         }
                     }
                 }
@@ -231,30 +249,32 @@ class PdfEditorEngine(
                 pd.save(outTemp)
             }
 
-            if (saveAsCopy || !storageHelper.overwriteDestination(doc.filePath, doc.contentUri, outTemp)) {
-                val base = copyName ?: (doc.displayName.removeSuffix(".pdf") + "_edited")
-                val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
-                val size = outTemp.length()
+                if (saveAsCopy || !storageHelper.overwriteDestination(doc.filePath, doc.contentUri, outTemp)) {
+                    val base = storageHelper.sanitizeFileName(copyName ?: (storageHelper.sanitizeFileName(doc.displayName) + "_edited"))
+                    val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
+                    val size = outTemp.length()
+                    GeneratedPdfResult(
+                        filePath = path,
+                        contentUri = uri,
+                        displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
+                        fileSizeBytes = size,
+                        pageCount = pageCount,
+                        isPasswordProtected = wasLocked && !password.isNullOrEmpty()
+                    )
+                } else {
+                    val size = outTemp.length()
+                    GeneratedPdfResult(
+                        filePath = doc.filePath,
+                        contentUri = doc.contentUri,
+                        displayName = doc.displayName,
+                        fileSizeBytes = size,
+                        pageCount = pageCount,
+                        isPasswordProtected = doc.isPasswordProtected
+                    )
+                }
+            } finally {
+                if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
                 outTemp.delete()
-                GeneratedPdfResult(
-                    filePath = path,
-                    contentUri = uri,
-                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
-                    fileSizeBytes = size,
-                    pageCount = pageCount,
-                    isPasswordProtected = wasLocked && !password.isNullOrEmpty()
-                )
-            } else {
-                val size = outTemp.length()
-                outTemp.delete()
-                GeneratedPdfResult(
-                    filePath = doc.filePath,
-                    contentUri = doc.contentUri,
-                    displayName = doc.displayName,
-                    fileSizeBytes = size,
-                    pageCount = pageCount,
-                    isPasswordProtected = doc.isPasswordProtected
-                )
             }
         }
     }
@@ -263,7 +283,7 @@ class PdfEditorEngine(
         documents: List<PdfDocument>,
         outputName: String
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(documents.size >= 2) { "Select at least 2 PDFs to merge." }
             val outTemp = storageHelper.createTempFile("merged_", ".pdf")
             val merger = PDFMergerUtility()
@@ -271,29 +291,46 @@ class PdfEditorEngine(
             val tempsToDelete = mutableListOf<File>()
             var totalPages = 0
 
-            for (doc in documents) {
-                currentCoroutineContext().ensureActive()
-                val file = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
-                    ?: error("Could not read ${doc.displayName}")
-                tempsToDelete.add(file)
-                PDDocument.load(file, memSetting()).use { totalPages += it.numberOfPages }
-                merger.addSource(file)
+            try {
+                for (doc in documents) {
+                    currentCoroutineContext().ensureActive()
+                    val file = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
+                        ?: error("Could not read ${doc.displayName}")
+                    tempsToDelete.add(file)
+                    try {
+                        PDDocument.load(file, memSetting()).use { pd ->
+                            if (pd.isEncrypted) {
+                                error("${doc.displayName} is password-protected. Unlock it before merging.")
+                            }
+                            totalPages += pd.numberOfPages
+                        }
+                    } catch (e: Exception) {
+                        val msg = e.message.orEmpty()
+                        if (msg.contains("password", ignoreCase = true) || msg.contains("decrypt", ignoreCase = true)) {
+                            error("${doc.displayName} is password-protected. Unlock it before merging.")
+                        }
+                        throw e
+                    }
+                    merger.addSource(file)
+                }
+                merger.mergeDocuments(memSetting())
+
+                val cleanBase = storageHelper.sanitizeFileName(outputName)
+                val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, cleanBase)
+                val size = outTemp.length()
+
+                GeneratedPdfResult(
+                    filePath = savedPath,
+                    contentUri = savedUri,
+                    displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$cleanBase.pdf",
+                    fileSizeBytes = size,
+                    pageCount = totalPages,
+                    isPasswordProtected = false
+                )
+            } finally {
+                outTemp.delete()
+                tempsToDelete.forEach { if (storageHelper.isTempMaterializedFile(it)) it.delete() }
             }
-            merger.mergeDocuments(memSetting())
-
-            val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, outputName)
-            val size = outTemp.length()
-            outTemp.delete()
-            tempsToDelete.forEach { if (it.parentFile == storageHelper.tempDir) it.delete() }
-
-            GeneratedPdfResult(
-                filePath = savedPath,
-                contentUri = savedUri,
-                displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$outputName.pdf",
-                fileSizeBytes = size,
-                pageCount = totalPages,
-                isPasswordProtected = false
-            )
         }
     }
 
@@ -303,48 +340,55 @@ class PdfEditorEngine(
         splitAllSingle: Boolean,
         password: String? = null
     ): Result<List<GeneratedPdfResult>> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
             val results = mutableListOf<GeneratedPdfResult>()
-            val baseName = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf"))
+            val baseName = storageHelper.sanitizeFileName(doc.displayName)
 
-            PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
-                val total = sourceDoc.numberOfPages
-                val groups: List<List<Int>> = if (splitAllSingle) {
-                    (1..total).map { listOf(it) }
-                } else {
-                    val parsed = parsePageRanges(rangeSpec, total)
-                    require(parsed.isNotEmpty()) { "Enter valid page numbers (e.g. 1-3, 5)." }
-                    listOf(parsed)
-                }
-
-                for ((idx, pageNums) in groups.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    val outTemp = storageHelper.createTempFile("split_", ".pdf")
-                    PDDocument(memSetting()).use { partDoc ->
-                        for (pageNum in pageNums) {
-                            partDoc.importPage(sourceDoc.getPage(pageNum - 1))
-                        }
-                        partDoc.save(outTemp)
+            try {
+                PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
+                    val total = sourceDoc.numberOfPages
+                    val groups: List<List<Int>> = if (splitAllSingle) {
+                        (1..total).map { listOf(it) }
+                    } else {
+                        val parsed = parsePageRanges(rangeSpec, total)
+                        require(parsed.isNotEmpty()) { "Enter valid page numbers (e.g. 1-3, 5)." }
+                        listOf(parsed)
                     }
-                    val suffix = if (splitAllSingle) "_page_${pageNums.first()}" else "_split_${idx + 1}"
-                    val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, "$baseName$suffix")
-                    val size = outTemp.length()
-                    outTemp.delete()
-                    results.add(
-                        GeneratedPdfResult(
-                            filePath = path,
-                            contentUri = uri,
-                            displayName = if (!path.startsWith("content://")) File(path).name else "$baseName$suffix.pdf",
-                            fileSizeBytes = size,
-                            pageCount = pageNums.size,
-                            isPasswordProtected = false
-                        )
-                    )
+
+                    for ((idx, pageNums) in groups.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val outTemp = storageHelper.createTempFile("split_", ".pdf")
+                        try {
+                            PDDocument(memSetting()).use { partDoc ->
+                                for (pageNum in pageNums) {
+                                    partDoc.importPage(sourceDoc.getPage(pageNum - 1))
+                                }
+                                partDoc.save(outTemp)
+                            }
+                            val suffix = if (splitAllSingle) "_page_${pageNums.first()}" else "_split_${idx + 1}"
+                            val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, "$baseName$suffix")
+                            val size = outTemp.length()
+                            results.add(
+                                GeneratedPdfResult(
+                                    filePath = path,
+                                    contentUri = uri,
+                                    displayName = if (!path.startsWith("content://")) File(path).name else "$baseName$suffix.pdf",
+                                    fileSizeBytes = size,
+                                    pageCount = pageNums.size,
+                                    isPasswordProtected = false
+                                )
+                            )
+                        } finally {
+                            outTemp.delete()
+                        }
+                    }
                 }
+                results
+            } finally {
+                if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
             }
-            results
         }
     }
 
@@ -353,63 +397,68 @@ class PdfEditorEngine(
         tier: CompressionTier,
         password: String? = null
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val unlocked = verifyPasswordAndMaterializeUnlocked(doc, password).getOrThrow()
             val outTemp = storageHelper.createTempFile("comp_", ".pdf")
             var pageCount = 0
 
-            val profile = performanceProfileProvider()
-            val edgeCap = min(tier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
-            ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    pageCount = renderer.pageCount
-                    PDDocument(memSetting()).use { targetDoc ->
-                        for (i in 0 until renderer.pageCount) {
-                            currentCoroutineContext().ensureActive()
-                            renderer.openPage(i).use { page ->
-                                val scale = when (tier) {
-                                    CompressionTier.ORIGINAL -> if (profile.isBudgetTier) 1.5f else 2.0f
-                                    CompressionTier.HIGH -> if (profile.isBudgetTier) 1.4f else 1.8f
-                                    CompressionTier.MEDIUM -> 1.3f
-                                    CompressionTier.LOW -> 0.95f
-                                }
-                                val w = (page.width * scale).roundToInt().coerceIn(320, edgeCap)
-                                val h = (page.height * scale).roundToInt().coerceIn(320, edgeCap)
-                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(android.graphics.Color.WHITE)
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                val bytes = imageEngine.compressBitmapToJpegBytes(bmp, tier.jpegQuality)
-                                bmp.recycle()
+            try {
+                val profile = performanceProfileProvider()
+                val edgeCap = min(tier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
+                ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        pageCount = renderer.pageCount
+                        PDDocument(memSetting()).use { targetDoc ->
+                            for (i in 0 until renderer.pageCount) {
+                                currentCoroutineContext().ensureActive()
+                                renderer.openPage(i).use { page ->
+                                    val scale = when (tier) {
+                                        CompressionTier.ORIGINAL -> if (profile.isBudgetTier) 1.5f else 2.0f
+                                        CompressionTier.HIGH -> if (profile.isBudgetTier) 1.4f else 1.8f
+                                        CompressionTier.MEDIUM -> 1.3f
+                                        CompressionTier.LOW -> 0.95f
+                                    }
+                                    val targetLong = max(page.width, page.height) * scale
+                                    val fitScale = (targetLong.coerceAtMost(edgeCap.toFloat()) / max(page.width, page.height).coerceAtLeast(1)).coerceAtLeast(0.1f)
+                                    val w = (page.width * fitScale).roundToInt().coerceAtLeast(64)
+                                    val h = (page.height * fitScale).roundToInt().coerceAtLeast(64)
+                                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                    val bytes = imageEngine.compressBitmapToJpegBytes(bmp, tier.jpegQuality)
+                                    bmp.recycle()
 
-                                val pdPage = PDPage(PDRectangle(page.width.toFloat(), page.height.toFloat()))
-                                targetDoc.addPage(pdPage)
-                                val pdImg = ByteArrayInputStream(bytes).use {
-                                    JPEGFactory.createFromStream(targetDoc, it)
-                                }
-                                PDPageContentStream(targetDoc, pdPage).use { cs ->
-                                    cs.drawImage(pdImg, 0f, 0f, pdPage.mediaBox.width, pdPage.mediaBox.height)
+                                    val pdPage = PDPage(PDRectangle(page.width.toFloat(), page.height.toFloat()))
+                                    targetDoc.addPage(pdPage)
+                                    val pdImg = ByteArrayInputStream(bytes).use {
+                                        JPEGFactory.createFromStream(targetDoc, it)
+                                    }
+                                    PDPageContentStream(targetDoc, pdPage).use { cs ->
+                                        cs.drawImage(pdImg, 0f, 0f, pdPage.mediaBox.width, pdPage.mediaBox.height)
+                                    }
                                 }
                             }
+                            targetDoc.save(outTemp)
                         }
-                        targetDoc.save(outTemp)
                     }
                 }
+
+                val base = storageHelper.sanitizeFileName(doc.displayName) + "_compressed"
+                val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
+                val size = outTemp.length()
+
+                GeneratedPdfResult(
+                    filePath = path,
+                    contentUri = uri,
+                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
+                    fileSizeBytes = size,
+                    pageCount = pageCount,
+                    isPasswordProtected = false
+                )
+            } finally {
+                unlocked.delete()
+                outTemp.delete()
             }
-            unlocked.delete()
-
-            val base = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf")) + "_compressed"
-            val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
-            val size = outTemp.length()
-            outTemp.delete()
-
-            GeneratedPdfResult(
-                filePath = path,
-                contentUri = uri,
-                displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
-                fileSizeBytes = size,
-                pageCount = pageCount,
-                isPasswordProtected = false
-            )
         }
     }
 
@@ -418,54 +467,56 @@ class PdfEditorEngine(
         currentPassword: String?,
         newPassword: String?
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val src = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
             val outTemp = storageHelper.createTempFile("sec_", ".pdf")
             var pageCount = 0
 
-            PDDocument.load(src, currentPassword ?: "", memSetting()).use { pd ->
-                pageCount = pd.numberOfPages
-                if (newPassword.isNullOrEmpty()) {
-                    pd.isAllSecurityToBeRemoved = true
-                } else {
-                    val ap = AccessPermission()
-                    val policy = StandardProtectionPolicy(newPassword, newPassword, ap).apply {
-                        encryptionKeyLength = 128
-                        isPreferAES = true
+            try {
+                PDDocument.load(src, currentPassword ?: "", memSetting()).use { pd ->
+                    pageCount = pd.numberOfPages
+                    if (newPassword.isNullOrEmpty()) {
+                        pd.isAllSecurityToBeRemoved = true
+                    } else {
+                        val ap = AccessPermission()
+                        val policy = StandardProtectionPolicy(newPassword, newPassword, ap).apply {
+                            encryptionKeyLength = 128
+                            isPreferAES = true
+                        }
+                        pd.protect(policy)
                     }
-                    pd.protect(policy)
+                    pd.save(outTemp)
                 }
-                pd.save(outTemp)
-            }
 
-            val overwritten = storageHelper.overwriteDestination(doc.filePath, doc.contentUri, outTemp)
-            val size = outTemp.length()
-            val result = if (overwritten) {
+                val overwritten = storageHelper.overwriteDestination(doc.filePath, doc.contentUri, outTemp)
+                val size = outTemp.length()
+                if (overwritten) {
+                    GeneratedPdfResult(
+                        filePath = doc.filePath,
+                        contentUri = doc.contentUri,
+                        displayName = doc.displayName,
+                        fileSizeBytes = size,
+                        pageCount = pageCount,
+                        isPasswordProtected = !newPassword.isNullOrEmpty()
+                    )
+                } else {
+                    val suffix = if (newPassword.isNullOrEmpty()) "_unlocked" else "_locked"
+                    val base = storageHelper.sanitizeFileName(doc.displayName) + suffix
+                    val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
+                    GeneratedPdfResult(
+                        filePath = path,
+                        contentUri = uri,
+                        displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
+                        fileSizeBytes = size,
+                        pageCount = pageCount,
+                        isPasswordProtected = !newPassword.isNullOrEmpty()
+                    )
+                }
+            } finally {
+                if (storageHelper.isTempMaterializedFile(src)) src.delete()
                 outTemp.delete()
-                GeneratedPdfResult(
-                    filePath = doc.filePath,
-                    contentUri = doc.contentUri,
-                    displayName = doc.displayName,
-                    fileSizeBytes = size,
-                    pageCount = pageCount,
-                    isPasswordProtected = !newPassword.isNullOrEmpty()
-                )
-            } else {
-                val suffix = if (newPassword.isNullOrEmpty()) "_unlocked" else "_locked"
-                val base = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf")) + suffix
-                val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
-                outTemp.delete()
-                GeneratedPdfResult(
-                    filePath = path,
-                    contentUri = uri,
-                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
-                    fileSizeBytes = size,
-                    pageCount = pageCount,
-                    isPasswordProtected = !newPassword.isNullOrEmpty()
-                )
             }
-            result
         }
     }
 
@@ -477,60 +528,240 @@ class PdfEditorEngine(
         password: String?,
         pageSpecs: List<PageManageSpec>
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(pageSpecs.isNotEmpty()) { "A PDF must keep at least 1 page." }
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
             val outTemp = storageHelper.createTempFile("managed_", ".pdf")
 
-            val profile = performanceProfileProvider()
+            try {
+                val profile = performanceProfileProvider()
+                var generatedPageCount = 0
+                PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
+                    PDDocument(memSetting()).use { targetDoc ->
+                        for (spec in pageSpecs) {
+                            currentCoroutineContext().ensureActive()
+                            if (spec.originalPageIndex != null) {
+                                val imported = targetDoc.importPage(sourceDoc.getPage(spec.originalPageIndex))
+                                imported.rotation = (imported.rotation + spec.extraRotationDeg) % 360
+                            } else if (spec.newImagePath != null) {
+                                val bmp = imageEngine.decodeSampledBitmap(
+                                    spec.newImagePath,
+                                    min(2000, profile.maxExportLongEdgeCapPx),
+                                    preferRgb565 = profile.isBudgetTier
+                                ) ?: continue
+                                val rotatedBmp = if (spec.extraRotationDeg != 0) {
+                                    val m = android.graphics.Matrix().apply { postRotate(spec.extraRotationDeg.toFloat()) }
+                                    val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                                    bmp.recycle()
+                                    r
+                                } else bmp
+                                val bytes = imageEngine.compressBitmapToJpegBytes(rotatedBmp, 85)
+                                val w = 595.28f
+                                val h = w * (rotatedBmp.height.toFloat() / rotatedBmp.width.toFloat().coerceAtLeast(1f))
+                                rotatedBmp.recycle()
+                                val page = PDPage(PDRectangle(w, h))
+                                targetDoc.addPage(page)
+                                val pdImg = ByteArrayInputStream(bytes).use { JPEGFactory.createFromStream(targetDoc, it) }
+                                PDPageContentStream(targetDoc, page).use { cs ->
+                                    cs.drawImage(pdImg, 0f, 0f, w, h)
+                                }
+                            }
+                        }
+                        require(targetDoc.numberOfPages > 0) { "Resulting PDF has no valid pages." }
+                        generatedPageCount = targetDoc.numberOfPages
+                        targetDoc.save(outTemp)
+                    }
+                }
+
+                val base = storageHelper.sanitizeFileName(doc.displayName) + "_updated"
+                val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
+                val size = outTemp.length()
+                GeneratedPdfResult(
+                    filePath = path,
+                    contentUri = uri,
+                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
+                    fileSizeBytes = size,
+                    pageCount = generatedPageCount,
+                    isPasswordProtected = false
+                )
+            } finally {
+                if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
+                outTemp.delete()
+            }
+        }
+    }
+
+    suspend fun imposePagesPerSheet(
+        doc: PdfDocument,
+        config: PagesPerSheetConfig,
+        password: String? = null,
+        onProgress: (currentSheet: Int, totalSheets: Int) -> Unit = { _, _ -> }
+    ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
+                ?: error("Unable to read PDF.")
+            val outTemp = storageHelper.createTempFile("nup_", ".pdf")
+
+            try {
+
+            val cols = config.effectiveCols.coerceIn(1, 6)
+            val rows = config.effectiveRows.coerceIn(1, 6)
+            val perSheet = (cols * rows).coerceAtLeast(1)
+            val mmToPt = PdfGeneratorEngine.MM_TO_PT
+
+            var outputSheetCount = 0
             PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
+                val totalSourcePages = sourceDoc.numberOfPages
+                require(totalSourcePages > 0) { "Selected PDF has no pages." }
+
+                val totalSheets = ((totalSourcePages + perSheet - 1) / perSheet).coerceAtLeast(1)
+                outputSheetCount = totalSheets
+
+                val baseW = when (config.pageSize) {
+                    PageSizePreset.FIT_TO_IMAGE -> PageSizePreset.A4.widthPt
+                    PageSizePreset.CUSTOM -> config.customWidthMm.coerceIn(30f, 1000f) * mmToPt
+                    else -> config.pageSize.widthPt
+                }
+                val baseH = when (config.pageSize) {
+                    PageSizePreset.FIT_TO_IMAGE -> PageSizePreset.A4.heightPt
+                    PageSizePreset.CUSTOM -> config.customHeightMm.coerceIn(30f, 1000f) * mmToPt
+                    else -> config.pageSize.heightPt
+                }
+                val (sheetW, sheetH) = when (config.orientation) {
+                    PageOrientationOption.PORTRAIT -> min(baseW, baseH) to max(baseW, baseH)
+                    PageOrientationOption.LANDSCAPE -> max(baseW, baseH) to min(baseW, baseH)
+                    PageOrientationOption.AUTO -> if (cols > rows) max(baseW, baseH) to min(baseW, baseH) else min(baseW, baseH) to max(baseW, baseH)
+                }
+
+                val footerReserve = if (config.includeSheetNumbers) 20f else 0f
+                val maxAllowedMargin = ((min(sheetW, sheetH) - footerReserve - 36f) / 2f).coerceAtLeast(0f)
+                val margin = (config.marginMm.coerceIn(0f, 45f) * mmToPt).coerceIn(0f, maxAllowedMargin)
+                val availW = (sheetW - margin * 2f).coerceAtLeast(36f)
+                val availH = (sheetH - margin * 2f - footerReserve).coerceAtLeast(36f)
+
+                val requestedGapPt = config.cellGapMm.coerceIn(0f, 20f) * mmToPt
+                val maxGapW = if (cols > 1) (availW - 16f * cols) / (cols - 1) else 0f
+                val maxGapH = if (rows > 1) (availH - 16f * rows) / (rows - 1) else 0f
+                val gapW = if (cols > 1) requestedGapPt.coerceIn(0f, maxGapW.coerceAtLeast(0f)) else 0f
+                val gapH = if (rows > 1) requestedGapPt.coerceIn(0f, maxGapH.coerceAtLeast(0f)) else 0f
+                val cellW = ((availW - gapW * (cols - 1)) / cols).coerceAtLeast(16f)
+                val cellH = ((availH - gapH * (rows - 1)) / rows).coerceAtLeast(16f)
+
                 PDDocument(memSetting()).use { targetDoc ->
-                    for (spec in pageSpecs) {
+                    val layerUtility = LayerUtility(targetDoc)
+
+                    for (sheetIdx in 0 until totalSheets) {
                         currentCoroutineContext().ensureActive()
-                        if (spec.originalPageIndex != null) {
-                            val imported = targetDoc.importPage(sourceDoc.getPage(spec.originalPageIndex))
-                            imported.rotation = (imported.rotation + spec.extraRotationDeg) % 360
-                        } else if (spec.newImagePath != null) {
-                            val bmp = imageEngine.decodeSampledBitmap(
-                                spec.newImagePath,
-                                min(2000, profile.maxExportLongEdgeCapPx),
-                                preferRgb565 = profile.isBudgetTier
-                            ) ?: continue
-                            val rotatedBmp = if (spec.extraRotationDeg != 0) {
-                                val m = android.graphics.Matrix().apply { postRotate(spec.extraRotationDeg.toFloat()) }
-                                val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                                bmp.recycle()
-                                r
-                            } else bmp
-                            val bytes = imageEngine.compressBitmapToJpegBytes(rotatedBmp, 85)
-                            val w = 595.28f
-                            val h = w * (rotatedBmp.height.toFloat() / rotatedBmp.width.toFloat().coerceAtLeast(1f))
-                            rotatedBmp.recycle()
-                            val page = PDPage(PDRectangle(w, h))
-                            targetDoc.addPage(page)
-                            val pdImg = ByteArrayInputStream(bytes).use { JPEGFactory.createFromStream(targetDoc, it) }
-                            PDPageContentStream(targetDoc, page).use { cs ->
-                                cs.drawImage(pdImg, 0f, 0f, w, h)
+                        onProgress(sheetIdx + 1, totalSheets)
+
+                        val sheetPage = PDPage(PDRectangle(sheetW, sheetH))
+                        targetDoc.addPage(sheetPage)
+
+                        PDPageContentStream(targetDoc, sheetPage).use { cs ->
+                            val startPage = sheetIdx * perSheet
+                            val endPage = min(startPage + perSheet, totalSourcePages)
+
+                            for (pageIdx in startPage until endPage) {
+                                currentCoroutineContext().ensureActive()
+                                val slotIdx = pageIdx - startPage
+                                val (col, rowFromTop) = when (config.order) {
+                                    SheetOrderOption.HORIZONTAL -> (slotIdx % cols) to (slotIdx / cols)
+                                    SheetOrderOption.VERTICAL -> (slotIdx / rows) to (slotIdx % rows)
+                                }
+                                val cellX = margin + col * (cellW + gapW)
+                                val cellY = margin + footerReserve + (rows - 1 - rowFromTop) * (cellH + gapH)
+
+                                val srcPage = sourceDoc.getPage(pageIdx)
+                                val bbox = srcPage.cropBox ?: srcPage.mediaBox
+                                val rot = ((srcPage.rotation % 360) + 360) % 360
+                                val visualW = (if (rot == 90 || rot == 270) bbox.height else bbox.width).coerceAtLeast(1f)
+                                val visualH = (if (rot == 90 || rot == 270) bbox.width else bbox.height).coerceAtLeast(1f)
+
+                                val scale = min(cellW / visualW, cellH / visualH)
+                                val drawW = visualW * scale
+                                val drawH = visualH * scale
+                                val drawX = cellX + (cellW - drawW) / 2f
+                                val drawY = cellY + (cellH - drawH) / 2f
+
+                                val form = layerUtility.importPageAsForm(sourceDoc, srcPage)
+                                cs.saveGraphicsState()
+                                cs.addRect(cellX, cellY, cellW, cellH)
+                                cs.clip()
+
+                                val llx = bbox.lowerLeftX
+                                val lly = bbox.lowerLeftY
+                                val bw = bbox.width
+                                val bh = bbox.height
+
+                                val matrix = Matrix()
+                                when (rot) {
+                                    90 -> {
+                                        matrix.translate(drawX - lly * scale, drawY + (llx + bw) * scale)
+                                        matrix.scale(scale, scale)
+                                        matrix.rotate(-Math.PI / 2.0)
+                                    }
+                                    180 -> {
+                                        matrix.translate(drawX + (llx + bw) * scale, drawY + (lly + bh) * scale)
+                                        matrix.scale(scale, scale)
+                                        matrix.rotate(Math.PI)
+                                    }
+                                    270 -> {
+                                        matrix.translate(drawX + (lly + bh) * scale, drawY - llx * scale)
+                                        matrix.scale(scale, scale)
+                                        matrix.rotate(Math.PI / 2.0)
+                                    }
+                                    else -> {
+                                        matrix.translate(drawX - llx * scale, drawY - lly * scale)
+                                        matrix.scale(scale, scale)
+                                    }
+                                }
+                                cs.transform(matrix)
+                                cs.drawForm(form)
+                                cs.restoreGraphicsState()
+
+                                if (config.drawCellBorders) {
+                                    cs.setStrokingColor(0.76f, 0.79f, 0.84f)
+                                    cs.setLineWidth(0.65f)
+                                    cs.addRect(drawX, drawY, drawW, drawH)
+                                    cs.stroke()
+                                }
+                            }
+
+                            if (config.includeSheetNumbers) {
+                                val label = "${sheetIdx + 1} / $totalSheets"
+                                val font = PDType1Font.HELVETICA
+                                val fontSize = 9.0f
+                                val textW = font.getStringWidth(label) / 1000f * fontSize
+                                cs.beginText()
+                                cs.setFont(font, fontSize)
+                                cs.setNonStrokingColor(0.40f, 0.43f, 0.48f)
+                                cs.newLineAtOffset((sheetW - textW) / 2f, max(9f, margin * 0.45f))
+                                cs.showText(label)
+                                cs.endText()
                             }
                         }
                     }
+
                     targetDoc.save(outTemp)
                 }
             }
 
-            val base = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf")) + "_updated"
-            val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
-            val size = outTemp.length()
-            outTemp.delete()
-            GeneratedPdfResult(
-                filePath = path,
-                contentUri = uri,
-                displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
-                fileSizeBytes = size,
-                pageCount = pageSpecs.size,
-                isPasswordProtected = false
-            )
+                val base = storageHelper.sanitizeFileName(doc.displayName) + "_${perSheet}perSheet"
+                val (path, uri) = storageHelper.saveGeneratedPdf(outTemp, base)
+                val size = outTemp.length()
+                GeneratedPdfResult(
+                    filePath = path,
+                    contentUri = uri,
+                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
+                    fileSizeBytes = size,
+                    pageCount = outputSheetCount,
+                    isPasswordProtected = false
+                )
+            } finally {
+                if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
+                outTemp.delete()
+            }
         }
     }
 
@@ -540,35 +771,45 @@ class PdfEditorEngine(
         pageIndices: List<Int>?,
         password: String? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val unlocked = verifyPasswordAndMaterializeUnlocked(doc, password).getOrThrow()
-            var exportedCount = 0
-            val baseName = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf"))
+            try {
+                var exportedCount = 0
+                val baseName = storageHelper.sanitizeFileName(doc.displayName)
 
-            val profile = performanceProfileProvider()
-            val maxW = if (profile.isBudgetTier) 1600 else 2400
-            val maxH = if (profile.isBudgetTier) 2000 else 2800
-            ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    val indices = pageIndices?.filter { it in 0 until renderer.pageCount }
-                        ?: (0 until renderer.pageCount).toList()
-                    for (idx in indices) {
-                        currentCoroutineContext().ensureActive()
-                        renderer.openPage(idx).use { page ->
-                            val w = (page.width * 2).coerceIn(600, maxW)
-                            val h = (page.height * 2).coerceIn(600, maxH)
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(android.graphics.Color.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                            saveImageToGallery(bmp, "${baseName}_page_${idx + 1}", asPng)
-                            bmp.recycle()
-                            exportedCount++
+                val profile = performanceProfileProvider()
+                val maxW = if (profile.isBudgetTier) 1600 else 2400
+                val maxH = if (profile.isBudgetTier) 2000 else 2800
+                ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        val indices = pageIndices?.filter { it in 0 until renderer.pageCount }
+                            ?: (0 until renderer.pageCount).toList()
+                        for (idx in indices) {
+                            currentCoroutineContext().ensureActive()
+                            renderer.openPage(idx).use { page ->
+                                val scale = min(
+                                    2f,
+                                    min(maxW.toFloat() / page.width.coerceAtLeast(1), maxH.toFloat() / page.height.coerceAtLeast(1))
+                                )
+                                val w = (page.width * scale).roundToInt().coerceAtLeast(64)
+                                val h = (page.height * scale).roundToInt().coerceAtLeast(64)
+                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                try {
+                                    saveImageToGallery(bmp, "${baseName}_page_${idx + 1}", asPng)
+                                } finally {
+                                    bmp.recycle()
+                                }
+                                exportedCount++
+                            }
                         }
                     }
                 }
+                exportedCount
+            } finally {
+                unlocked.delete()
             }
-            unlocked.delete()
-            exportedCount
         }
     }
 
@@ -585,15 +826,22 @@ class PdfEditorEngine(
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    bitmap.compress(format, 94, out)
+                try {
+                    val out = context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open gallery output stream.")
+                    out.use { stream ->
+                        check(bitmap.compress(format, 94, stream)) { "Failed to encode image." }
+                    }
+                    return
+                } catch (t: Throwable) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    throw t
                 }
-                return
             }
         }
         val fallbackDir = File(storageHelper.internalCreatedDir, "ExportedImages").apply { mkdirs() }
         FileOutputStream(File(fallbackDir, "$name.$ext")).use { out ->
-            bitmap.compress(format, 94, out)
+            check(bitmap.compress(format, 94, out)) { "Failed to encode image." }
         }
     }
 

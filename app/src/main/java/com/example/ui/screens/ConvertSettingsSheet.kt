@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,10 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BorderOuter
 import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -66,11 +77,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AppContainer
 import com.example.data.local.StorageHelper
@@ -80,9 +95,12 @@ import com.example.domain.model.PageBackgroundOption
 import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageOrientationOption
 import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PagesPerSheetPreset
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ScalingOption
+import com.example.domain.model.SheetOrderOption
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSapphire
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlin.math.max
@@ -122,11 +140,21 @@ fun ConvertSettingsSheet(
     var pageBackground by remember { mutableStateOf(savedDraftConfig?.pageBackground ?: PageBackgroundOption.WHITE) }
     var includePageNumbers by remember { mutableStateOf(savedDraftConfig?.includePageNumbers ?: false) }
     var addThinBorder by remember { mutableStateOf(savedDraftConfig?.addThinBorder ?: false) }
+    var pagesPerSheet by remember { mutableStateOf(savedDraftConfig?.pagesPerSheet ?: PagesPerSheetPreset.ONE) }
+    var sheetCustomCols by remember { mutableIntStateOf(savedDraftConfig?.sheetCustomCols ?: 2) }
+    var sheetCustomRows by remember { mutableIntStateOf(savedDraftConfig?.sheetCustomRows ?: 2) }
+    var sheetOrder by remember { mutableStateOf(savedDraftConfig?.sheetOrder ?: SheetOrderOption.HORIZONTAL) }
+    var cellGapMm by remember { mutableFloatStateOf(savedDraftConfig?.cellGapMm ?: 4f) }
 
     var protectWithPassword by remember { mutableStateOf(!savedDraftConfig?.password.isNullOrEmpty()) }
     var password by remember { mutableStateOf(savedDraftConfig?.password ?: "") }
     var confirmPassword by remember { mutableStateOf(savedDraftConfig?.password ?: "") }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    val effectiveCols = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomCols.coerceIn(1, 6) else pagesPerSheet.cols
+    val effectiveRows = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomRows.coerceIn(1, 6) else pagesPerSheet.rows
+    val perSheetCount = (effectiveCols * effectiveRows).coerceAtLeast(1)
+    val expectedOutputSheets = ((images.size.coerceAtLeast(1) + perSheetCount - 1) / perSheetCount).coerceAtLeast(1)
 
     LaunchedEffect(Unit) {
         if (savedDraftConfig == null) {
@@ -164,6 +192,11 @@ fun ConvertSettingsSheet(
             pageBackground = pageBackground,
             includePageNumbers = includePageNumbers,
             addThinBorder = addThinBorder,
+            pagesPerSheet = pagesPerSheet,
+            sheetCustomCols = sheetCustomCols,
+            sheetCustomRows = sheetCustomRows,
+            sheetOrder = sheetOrder,
+            cellGapMm = cellGapMm,
             password = if (protectWithPassword) password else null
         )
     }
@@ -206,7 +239,11 @@ fun ConvertSettingsSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${images.size} page${if (images.size == 1) "" else "s"} ready to craft offline",
+                            text = if (perSheetCount > 1) {
+                                "${images.size} image${if (images.size == 1) "" else "s"} → $expectedOutputSheets sheet${if (expectedOutputSheets == 1) "" else "s"} ($perSheetCount/sheet)"
+                            } else {
+                                "${images.size} page${if (images.size == 1) "" else "s"} ready to craft offline"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -237,7 +274,12 @@ fun ConvertSettingsSheet(
                     addThinBorder = addThinBorder,
                     includePageNumbers = includePageNumbers,
                     jpegQuality = jpegQuality,
-                    totalPages = images.size.coerceAtLeast(1)
+                    cols = effectiveCols,
+                    rows = effectiveRows,
+                    sheetOrder = sheetOrder,
+                    cellGapMm = cellGapMm,
+                    totalImages = images.size.coerceAtLeast(1),
+                    totalSheets = expectedOutputSheets
                 )
 
                 OutlinedTextField(
@@ -331,7 +373,11 @@ fun ConvertSettingsSheet(
                             }
                         }
 
-                        if (pageSize == PageSizePreset.CUSTOM) {
+                        AnimatedVisibility(
+                            visible = pageSize == PageSizePreset.CUSTOM,
+                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -385,6 +431,132 @@ fun ConvertSettingsSheet(
                                     onClick = { scaling = sc },
                                     label = { Text(sc.label) },
                                     modifier = Modifier.testTag("convert_scale_${sc.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2b. Multiple Pages Per Sheet (N-Up)
+                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GridView,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Pages Per Sheet",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = if (perSheetCount == 1) "1 page/sheet" else "${effectiveCols}×${effectiveRows} ($perSheetCount/sheet)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PagesPerSheetPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = pagesPerSheet == preset,
+                                    onClick = {
+                                        pagesPerSheet = preset
+                                        if (preset != PagesPerSheetPreset.CUSTOM) {
+                                            sheetCustomCols = preset.cols
+                                            sheetCustomRows = preset.rows
+                                        }
+                                    },
+                                    label = { Text(preset.label) },
+                                    modifier = Modifier.testTag("convert_nup_${preset.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = pagesPerSheet == PagesPerSheetPreset.CUSTOM,
+                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SheetCountStepper(
+                                    label = "Columns",
+                                    value = sheetCustomCols,
+                                    onDecrement = { if (sheetCustomCols > 1) sheetCustomCols-- },
+                                    onIncrement = { if (sheetCustomCols < 6) sheetCustomCols++ },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SheetCountStepper(
+                                    label = "Rows",
+                                    value = sheetCustomRows,
+                                    onDecrement = { if (sheetCustomRows > 1) sheetCustomRows-- },
+                                    onIncrement = { if (sheetCustomRows < 6) sheetCustomRows++ },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = perSheetCount > 1,
+                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HorizontalDivider()
+                                Text(
+                                    text = "Reading Order",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SheetOrderOption.entries.forEach { ord ->
+                                        FilterChip(
+                                            selected = sheetOrder == ord,
+                                            onClick = { sheetOrder = ord },
+                                            label = { Text(ord.label) },
+                                            modifier = Modifier.testTag("convert_nup_order_${ord.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Page Cell Gap", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${cellGapMm.roundToInt()} mm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                                Slider(
+                                    value = cellGapMm,
+                                    onValueChange = { cellGapMm = it.coerceIn(0f, 16f) },
+                                    valueRange = 0f..16f,
+                                    modifier = Modifier.testTag("convert_nup_gap_slider")
                                 )
                             }
                         }
@@ -532,35 +704,41 @@ fun ConvertSettingsSheet(
                             Switch(checked = protectWithPassword, onCheckedChange = { protectWithPassword = it })
                         }
 
-                        if (protectWithPassword) {
-                            OutlinedTextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = { Text("Password") },
-                                singleLine = true,
-                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Icon(
-                                            if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                            contentDescription = "Toggle password visibility"
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = confirmPassword,
-                                onValueChange = { confirmPassword = it },
-                                label = { Text("Confirm Password") },
-                                singleLine = true,
-                                isError = passwordMismatch,
-                                supportingText = if (passwordMismatch) { { Text("Passwords do not match") } } else null,
-                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        AnimatedVisibility(
+                            visible = protectWithPassword,
+                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = password,
+                                    onValueChange = { password = it },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    trailingIcon = {
+                                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                            Icon(
+                                                if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = "Toggle password visibility"
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = confirmPassword,
+                                    onValueChange = { confirmPassword = it },
+                                    label = { Text("Confirm Password") },
+                                    singleLine = true,
+                                    isError = passwordMismatch,
+                                    supportingText = if (passwordMismatch) { { Text("Passwords do not match") } } else null,
+                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -579,7 +757,14 @@ fun ConvertSettingsSheet(
                 ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Craft PDF (${images.size} pages)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (perSheetCount > 1) {
+                            "Craft PDF ($expectedOutputSheets sheet${if (expectedOutputSheets == 1) "" else "s"} • $perSheetCount/sheet)"
+                        } else {
+                            "Craft PDF (${images.size} pages)"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -587,16 +772,24 @@ fun ConvertSettingsSheet(
     }
 
     if (conversionState.isConverting) {
+        val total = conversionState.totalPages.coerceAtLeast(1)
+        val cur = conversionState.currentPage.coerceIn(0, total)
+        val smoothProgress by animateFloatAsState(
+            targetValue = cur.toFloat() / total.toFloat(),
+            animationSpec = tween(180, easing = DeloMotion.AppleEase),
+            label = "convert_progress"
+        )
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Crafting PDF…") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val total = conversionState.totalPages.coerceAtLeast(1)
-                    val cur = conversionState.currentPage.coerceIn(0, total)
-                    Text("Crafting page $cur of $total…", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (perSheetCount > 1) "Crafting sheet $cur of $total…" else "Crafting page $cur of $total…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     LinearProgressIndicator(
-                        progress = { cur.toFloat() / total.toFloat() },
+                        progress = { smoothProgress },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -622,6 +815,51 @@ fun ConvertSettingsSheet(
 }
 
 @Composable
+private fun SheetCountStepper(
+    label: String,
+    value: Int,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onDecrement,
+                enabled = value > 1
+            ) {
+                Icon(Icons.Filled.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(18.dp))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "$value",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            IconButton(
+                onClick = onIncrement,
+                enabled = value < 6
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Increase $label", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun PageLayoutPreviewCard(
     pageSize: PageSizePreset,
     customWidthMm: Float,
@@ -633,8 +871,14 @@ private fun PageLayoutPreviewCard(
     addThinBorder: Boolean,
     includePageNumbers: Boolean,
     jpegQuality: Int,
-    totalPages: Int
+    cols: Int,
+    rows: Int,
+    sheetOrder: SheetOrderOption,
+    cellGapMm: Float,
+    totalImages: Int,
+    totalSheets: Int
 ) {
+    val perSheet = (cols * rows).coerceAtLeast(1)
     val baseW = when (pageSize) {
         PageSizePreset.FIT_TO_IMAGE -> 210f
         PageSizePreset.CUSTOM -> customWidthMm.coerceIn(30f, 1000f)
@@ -648,11 +892,31 @@ private fun PageLayoutPreviewCard(
     val (effW, effH) = when (orientation) {
         PageOrientationOption.PORTRAIT -> min(baseW, baseH) to max(baseW, baseH)
         PageOrientationOption.LANDSCAPE -> max(baseW, baseH) to min(baseW, baseH)
-        PageOrientationOption.AUTO -> baseW to baseH
+        PageOrientationOption.AUTO -> {
+            if (perSheet > 1 && cols > rows) max(baseW, baseH) to min(baseW, baseH) else baseW to baseH
+        }
     }
-    val aspect = (effW / effH.coerceAtLeast(1f)).coerceIn(0.45f, 2.2f)
-    val pageBgColor = Color(pageBackground.r, pageBackground.g, pageBackground.b)
-    val marginFraction = (marginMm / 120f).coerceIn(0f, 0.24f)
+    val animatedAspect by animateFloatAsState(
+        targetValue = (effW / effH.coerceAtLeast(1f)).coerceIn(0.45f, 2.2f),
+        animationSpec = DeloMotion.snappySpring(),
+        label = "preview_aspect"
+    )
+    val animatedBgColor by animateColorAsState(
+        targetValue = Color(pageBackground.r, pageBackground.g, pageBackground.b),
+        animationSpec = tween(220, easing = DeloMotion.AppleEase),
+        label = "preview_bg"
+    )
+    val marginFraction by animateFloatAsState(
+        targetValue = (marginMm / 120f).coerceIn(0f, 0.24f),
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "preview_margin"
+    )
+    val gapFraction by animateFloatAsState(
+        targetValue = (cellGapMm / 110f).coerceIn(0f, 0.12f),
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "preview_gap"
+    )
+    val textMeasurer = rememberTextMeasurer()
 
     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -663,20 +927,20 @@ private fun PageLayoutPreviewCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
-                modifier = Modifier.size(width = 78.dp, height = 88.dp),
+                modifier = Modifier.size(width = 82.dp, height = 90.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .then(
-                            if (aspect >= 1f) {
-                                Modifier.fillMaxWidth().aspectRatio(aspect)
+                            if (animatedAspect >= 1f) {
+                                Modifier.fillMaxWidth().aspectRatio(animatedAspect)
                             } else {
-                                Modifier.height(84.dp).aspectRatio(aspect)
+                                Modifier.height(84.dp).aspectRatio(animatedAspect)
                             }
                         )
                         .clip(RoundedCornerShape(4.dp))
-                        .background(pageBgColor)
+                        .background(animatedBgColor)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -697,26 +961,56 @@ private fun PageLayoutPreviewCard(
                             )
                         }
 
-                        val imgPad = if (scaling == ScalingOption.FILL_PAGE) 0f else min(availW, availH) * 0.08f
-                        val imgLeft = mPx + imgPad
-                        val imgTop = mPx + imgPad
-                        val imgW = (availW - imgPad * 2f).coerceAtLeast(4f)
-                        val imgH = (availH - imgPad * 2f).coerceAtLeast(4f)
+                        val gapPx = if (perSheet > 1) min(size.width, size.height) * gapFraction else 0f
+                        val cellW = ((availW - gapPx * (cols - 1)) / cols).coerceAtLeast(3f)
+                        val cellH = ((availH - gapPx * (rows - 1)) / rows).coerceAtLeast(3f)
 
-                        drawRoundRect(
-                            color = DeloSapphire.copy(alpha = 0.24f),
-                            topLeft = Offset(imgLeft, imgTop),
-                            size = Size(imgW, imgH),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                        )
+                        for (slot in 0 until perSheet) {
+                            val (col, row) = when (sheetOrder) {
+                                SheetOrderOption.HORIZONTAL -> (slot % cols) to (slot / cols)
+                                SheetOrderOption.VERTICAL -> (slot / rows) to (slot % rows)
+                            }
+                            val cellLeft = mPx + col * (cellW + gapPx)
+                            val cellTop = mPx + row * (cellH + gapPx)
+                            val imgPad = if (scaling == ScalingOption.FILL_PAGE) 0f else min(cellW, cellH) * 0.08f
+                            val imgLeft = cellLeft + imgPad
+                            val imgTop = cellTop + imgPad
+                            val imgW = (cellW - imgPad * 2f).coerceAtLeast(2f)
+                            val imgH = (cellH - imgPad * 2f).coerceAtLeast(2f)
 
-                        if (addThinBorder) {
-                            drawRect(
-                                color = if (pageBackground == PageBackgroundOption.DARK) Color(0xFF94A3B8) else Color(0xFF475569),
+                            drawRoundRect(
+                                color = DeloSapphire.copy(alpha = 0.24f),
                                 topLeft = Offset(imgLeft, imgTop),
                                 size = Size(imgW, imgH),
-                                style = Stroke(width = 1.dp.toPx())
+                                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
                             )
+
+                            if (addThinBorder) {
+                                drawRect(
+                                    color = if (pageBackground == PageBackgroundOption.DARK) Color(0xFF94A3B8) else Color(0xFF475569),
+                                    topLeft = Offset(imgLeft, imgTop),
+                                    size = Size(imgW, imgH),
+                                    style = Stroke(width = 0.9.dp.toPx())
+                                )
+                            }
+
+                            if (perSheet in 2..16 && imgW > 10f && imgH > 10f) {
+                                val labelLayout = textMeasurer.measure(
+                                    text = "${slot + 1}",
+                                    style = TextStyle(
+                                        color = if (pageBackground == PageBackgroundOption.DARK) Color.White else DeloSapphire,
+                                        fontSize = if (perSheet <= 6) 7.sp else 5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                                drawText(
+                                    textLayoutResult = labelLayout,
+                                    topLeft = Offset(
+                                        imgLeft + (imgW - labelLayout.size.width) / 2f,
+                                        imgTop + (imgH - labelLayout.size.height) / 2f
+                                    )
+                                )
+                            }
                         }
 
                         if (includePageNumbers) {
@@ -754,7 +1048,11 @@ private fun PageLayoutPreviewCard(
                     )
                 }
                 Text(
-                    text = "${pageSize.label} • ${orientation.label}",
+                    text = if (perSheet > 1) {
+                        "${pageSize.label} • ${orientation.label} • $perSheet/sheet (${cols}×${rows})"
+                    } else {
+                        "${pageSize.label} • ${orientation.label}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -764,7 +1062,11 @@ private fun PageLayoutPreviewCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${pageBackground.label} • ${if (includePageNumbers) "Footer 1/$totalPages" else "No footer"}${if (addThinBorder) " • Border" else ""}",
+                    text = if (perSheet > 1) {
+                        "$totalImages imgs → $totalSheets sheet${if (totalSheets == 1) "" else "s"} • ${pageBackground.label}"
+                    } else {
+                        "${pageBackground.label} • ${if (includePageNumbers) "Footer 1/$totalSheets" else "No footer"}${if (addThinBorder) " • Border" else ""}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

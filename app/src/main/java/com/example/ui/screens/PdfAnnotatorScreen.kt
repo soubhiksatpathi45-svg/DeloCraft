@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -197,7 +198,21 @@ fun PdfAnnotatorScreen(
     var hasOpenedInitialSigSheet by remember { mutableStateOf(false) }
     var showSignaturePadDialog by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    val hasUnsavedChanges = strokes.isNotEmpty() || texts.isNotEmpty() || sigPlacements.isNotEmpty()
+
+    fun requestBack() {
+        when {
+            isSaving -> Unit
+            hasUnsavedChanges -> showDiscardDialog = true
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = hasUnsavedChanges || isSaving) {
+        requestBack()
+    }
 
     LaunchedEffect(documentId) {
         val loaded = container.pdfRepository.getById(documentId) ?: return@LaunchedEffect
@@ -328,6 +343,7 @@ fun PdfAnnotatorScreen(
                 showSaveDialog = false
                 onSaved(savedDoc.id)
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 isSaving = false
                 showSaveDialog = false
                 snackbarHostState.showSnackbar(err.message ?: "Save failed.")
@@ -349,7 +365,7 @@ fun PdfAnnotatorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
                 },
@@ -547,8 +563,13 @@ fun PdfAnnotatorScreen(
 
                             // Draggable Signature Placements
                             sigPlacements.filter { it.pageIndex == currentPage }.forEach { sig ->
-                                val sigBmp = remember(sig.imagePath) { BitmapFactory.decodeFile(sig.imagePath) }
-                                if (sigBmp != null) {
+                                val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.imagePath) {
+                                    value = withContext(Dispatchers.IO) {
+                                        runCatching { BitmapFactory.decodeFile(sig.imagePath) }.getOrNull()
+                                    }
+                                }
+                                val loadedSigBmp = sigBmp
+                                if (loadedSigBmp != null && !loadedSigBmp.isRecycled) {
                                     val xPx = (sig.xNorm * canvasSize.width).roundToInt()
                                     val yPx = (sig.yNorm * canvasSize.height).roundToInt()
                                     val wDp = ((sig.widthNorm * canvasSize.width) / androidx.compose.ui.platform.LocalDensity.current.density).dp
@@ -581,7 +602,7 @@ fun PdfAnnotatorScreen(
                                             }
                                     ) {
                                         Image(
-                                            bitmap = sigBmp.asImageBitmap(),
+                                            bitmap = loadedSigBmp.asImageBitmap(),
                                             contentDescription = "Placed signature",
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Fit
@@ -825,7 +846,21 @@ fun PdfAnnotatorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingTextDialog = null }) { Text("Cancel") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (texts.any { it.id == target.id }) {
+                        TextButton(
+                            onClick = {
+                                texts.remove(target)
+                                undoStack.add(AnnotatorUndoOp.RemoveText(target))
+                                redoStack.clear()
+                                editingTextDialog = null
+                            }
+                        ) {
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { editingTextDialog = null }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -865,7 +900,12 @@ fun PdfAnnotatorScreen(
                     )
                 } else {
                     savedSignatures.forEach { sig ->
-                        val sigBmp = remember(sig.filePath) { BitmapFactory.decodeFile(sig.filePath) }
+                        val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.filePath) {
+                            value = withContext(Dispatchers.IO) {
+                                runCatching { BitmapFactory.decodeFile(sig.filePath) }.getOrNull()
+                            }
+                        }
+                        val loadedVaultBmp = sigBmp
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             tonalElevation = 1.dp,
@@ -889,9 +929,9 @@ fun PdfAnnotatorScreen(
                                 modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (sigBmp != null) {
+                                if (loadedVaultBmp != null && !loadedVaultBmp.isRecycled) {
                                     Image(
-                                        bitmap = sigBmp.asImageBitmap(),
+                                        bitmap = loadedVaultBmp.asImageBitmap(),
                                         contentDescription = sig.name,
                                         modifier = Modifier
                                             .size(width = 110.dp, height = 48.dp)
@@ -964,6 +1004,30 @@ fun PdfAnnotatorScreen(
                     OutlinedButton(onClick = { saveAnnotations(saveAsCopy = false) }, enabled = !isSaving) {
                         Text("Overwrite")
                     }
+                }
+            }
+        )
+    }
+
+    // Discard Unsaved Annotations Confirmation
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Discard Unsaved Changes?") },
+            text = { Text("You have unsaved annotations on this PDF. Leaving now will discard them.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardDialog = false
+                        onBack()
+                    }
+                ) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep Editing")
                 }
             }
         )

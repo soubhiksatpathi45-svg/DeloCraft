@@ -360,6 +360,7 @@ fun rememberToolActionController(
                 DeloToolId.UNLOCK_PDF -> onNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, -1L, true)
                 DeloToolId.MANAGE_PAGES -> onNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, -1L, false)
                 DeloToolId.SPLIT_PDF -> onNavigateToTools(PdfToolCategory.SPLIT.ordinal, -1L, false)
+                DeloToolId.PAGES_PER_SHEET -> onNavigateToTools(PdfToolCategory.PAGES_PER_SHEET.ordinal, -1L, false)
 
                 DeloToolId.MORE -> onNavigateToToolsHub()
             }

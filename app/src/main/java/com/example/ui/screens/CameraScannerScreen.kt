@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -188,6 +189,29 @@ fun CameraScannerScreen(
     val batchPaths = remember { mutableStateListOf<String>() }
     var idCardFrontPath by remember { mutableStateOf<String?>(null) }
     var pendingCropPath by remember { mutableStateOf<String?>(null) }
+    var captureErrorMessage by remember { mutableStateOf<String?>(null) }
+    var showDiscardBatchDialog by remember { mutableStateOf(false) }
+
+    fun handleScannerBack() {
+        when {
+            pendingCropPath != null -> {
+                pendingCropPath?.let { File(it).delete() }
+                pendingCropPath = null
+            }
+            batchPaths.isNotEmpty() -> {
+                showDiscardBatchDialog = true
+            }
+            else -> {
+                idCardFrontPath?.let { File(it).delete() }
+                idCardFrontPath = null
+                onBack()
+            }
+        }
+    }
+
+    BackHandler(enabled = pendingCropPath == null && (batchPaths.isNotEmpty() || idCardFrontPath != null)) {
+        handleScannerBack()
+    }
 
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -219,7 +243,9 @@ fun CameraScannerScreen(
         }
         providerFuture.addListener(listener, executor)
         onDispose {
-            runCatching { providerFuture.get().unbindAll() }
+            if (providerFuture.isDone && !providerFuture.isCancelled) {
+                runCatching { providerFuture.get().unbindAll() }
+            }
         }
     }
 
@@ -234,8 +260,16 @@ fun CameraScannerScreen(
         camera?.cameraControl?.enableTorch(flashOption == FlashOption.TORCH)
     }
 
+    LaunchedEffect(captureErrorMessage) {
+        if (captureErrorMessage != null) {
+            delay(2800)
+            captureErrorMessage = null
+        }
+    }
+
     fun takePhoto() {
         val capture = imageCapture ?: return
+        captureErrorMessage = null
         val file = File(container.storageHelper.tempDir, "scan_${UUID.randomUUID()}.jpg")
         val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -255,17 +289,30 @@ fun CameraScannerScreen(
                             if (idCardFrontPath == null) {
                                 idCardFrontPath = file.absolutePath
                             } else {
-                                val front = idCardFrontPath!!
+                                val front = idCardFrontPath ?: return
                                 val mergedFile = File(container.storageHelper.tempDir, "id_${UUID.randomUUID()}.jpg")
                                 scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        container.imageEngine.composeIdCardSheet(front, file.absolutePath, mergedFile)
+                                    val composed = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            container.imageEngine.composeIdCardSheet(front, file.absolutePath, mergedFile)
+                                            mergedFile.exists() && mergedFile.length() > 0L
+                                        }.getOrDefault(false)
                                     }
-                                    workspaceViewModel.addFilePaths(
-                                        listOf(mergedFile.absolutePath),
-                                        replaceExisting = !appendMode && workspaceViewModel.images.value.isEmpty()
-                                    )
-                                    onFinishedScanning()
+                                    withContext(Dispatchers.IO) {
+                                        File(front).delete()
+                                        file.delete()
+                                    }
+                                    idCardFrontPath = null
+                                    if (composed) {
+                                        workspaceViewModel.addFilePaths(
+                                            listOf(mergedFile.absolutePath),
+                                            replaceExisting = !appendMode && workspaceViewModel.images.value.isEmpty()
+                                        )
+                                        onFinishedScanning()
+                                    } else {
+                                        mergedFile.delete()
+                                        captureErrorMessage = "Failed to combine ID card sides. Please try again."
+                                    }
                                 }
                             }
                         }
@@ -273,7 +320,8 @@ fun CameraScannerScreen(
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    // Gracefully ignore transient error
+                    file.delete()
+                    captureErrorMessage = exception.message ?: "Camera capture failed. Try again."
                 }
             }
         )
@@ -356,7 +404,7 @@ fun CameraScannerScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = { handleScannerBack() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close scanner", tint = Color.White)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -397,7 +445,8 @@ fun CameraScannerScreen(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 56.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (captureMode == ScanCaptureMode.ID_CARD) {
                 Surface(color = Color.Black.copy(alpha = 0.7f), shape = RoundedCornerShape(20.dp)) {
@@ -418,6 +467,16 @@ fun CameraScannerScreen(
                     )
                 }
             }
+            captureErrorMessage?.let { msg ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp)) {
+                    Text(
+                        text = msg,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
 
         // Bottom Controls: Mode Switcher + Shutter + Batch Tray
@@ -435,8 +494,11 @@ fun CameraScannerScreen(
                     FilterChip(
                         selected = captureMode == mode,
                         onClick = {
-                            captureMode = mode
-                            idCardFrontPath = null
+                            if (captureMode != mode) {
+                                idCardFrontPath?.let { File(it).delete() }
+                                idCardFrontPath = null
+                                captureMode = mode
+                            }
                         },
                         label = { Text(mode.label) }
                     )
@@ -488,6 +550,33 @@ fun CameraScannerScreen(
                 }
             }
         }
+
+        if (showDiscardBatchDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showDiscardBatchDialog = false },
+                title = { Text("Discard ${batchPaths.size} Scanned Page(s)?") },
+                text = { Text("Leaving the scanner now will discard your unimported batch photos.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showDiscardBatchDialog = false
+                            batchPaths.forEach { File(it).delete() }
+                            batchPaths.clear()
+                            idCardFrontPath?.let { File(it).delete() }
+                            idCardFrontPath = null
+                            onBack()
+                        }
+                    ) {
+                        Text("Discard")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { showDiscardBatchDialog = false }) {
+                        Text("Keep Scanning")
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -501,6 +590,7 @@ private fun PerspectiveCropScreen(
     val scope = rememberCoroutineScope()
     var previewBitmap by remember(imagePath) { mutableStateOf<Bitmap?>(null) }
     var isDetecting by remember(imagePath) { mutableStateOf(true) }
+    var isWarping by remember(imagePath) { mutableStateOf(false) }
     var corners by remember(imagePath) {
         mutableStateOf(
             listOf(
@@ -510,6 +600,10 @@ private fun PerspectiveCropScreen(
                 NormalizedPoint(0.06f, 0.94f)
             )
         )
+    }
+
+    BackHandler {
+        onRetake()
     }
 
     LaunchedEffect(imagePath) {
@@ -525,6 +619,12 @@ private fun PerspectiveCropScreen(
         previewBitmap = loaded.first
         corners = loaded.second
         isDetecting = false
+    }
+
+    DisposableEffect(imagePath) {
+        onDispose {
+            previewBitmap?.takeIf { !it.isRecycled }?.recycle()
+        }
     }
 
     Column(
@@ -629,35 +729,53 @@ private fun PerspectiveCropScreen(
                 .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = onRetake,
+                enabled = !isWarping,
+                modifier = Modifier.weight(1f)
+            ) {
                 Text("Retake", color = Color.White)
             }
             Button(
+                enabled = !isWarping,
                 onClick = {
+                    if (isWarping) return@Button
+                    isWarping = true
                     scope.launch {
                         val warpedFile = File(container.storageHelper.tempDir, "warped_${UUID.randomUUID()}.jpg")
-                        withContext(Dispatchers.IO) {
-                            val full = container.imageEngine.decodeSampledBitmap(
-                                imagePath,
-                                container.performanceProfile.maxExportLongEdgeCapPx.coerceAtMost(2400)
-                            )
-                            if (full != null) {
-                                val warped = container.imageEngine.warpPerspective(full, corners)
-                                FileOutputStream(warpedFile).use { out ->
-                                    warped.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val full = container.imageEngine.decodeSampledBitmap(
+                                    imagePath,
+                                    container.performanceProfile.maxExportLongEdgeCapPx.coerceAtMost(2400)
+                                )
+                                if (full != null) {
+                                    val warped = container.imageEngine.warpPerspective(full, corners)
+                                    FileOutputStream(warpedFile).use { out ->
+                                        warped.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                    }
+                                    if (warped !== full) warped.recycle()
+                                    full.recycle()
                                 }
-                                if (warped !== full) warped.recycle()
-                                full.recycle()
-                            }
+                                warpedFile.exists() && warpedFile.length() > 0L
+                            }.getOrDefault(false)
                         }
-                        onConfirmed(if (warpedFile.exists()) warpedFile.absolutePath else imagePath)
+                        val finalPath = if (ok) {
+                            File(imagePath).delete()
+                            warpedFile.absolutePath
+                        } else {
+                            warpedFile.delete()
+                            imagePath
+                        }
+                        isWarping = false
+                        onConfirmed(finalPath)
                     }
                 },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("scanner_confirm_crop_button")
             ) {
-                Text("Confirm Crop")
+                Text(if (isWarping) "Cropping…" else "Confirm Crop")
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,10 +31,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +48,8 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
+import kotlinx.coroutines.delay
 
 private val ConvertTools = listOf(
     DeloToolId.IMAGE_TO_PDF,
@@ -63,6 +68,7 @@ private val PopularTools = listOf(
 )
 
 private val EditTools = listOf(
+    DeloToolId.PAGES_PER_SHEET,
     DeloToolId.MERGE_PDF,
     DeloToolId.COMPRESS,
     DeloToolId.DOODLE,
@@ -209,8 +215,18 @@ private fun ToolGridRow(
     columns: Int,
     onSelect: (DeloToolId) -> Unit
 ) {
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(25)
+        reveal.animateTo(1f, DeloMotion.smoothTween(280))
+    }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = reveal.value
+                translationY = (1f - reveal.value) * 14f * density
+            },
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         for (i in 0 until columns) {

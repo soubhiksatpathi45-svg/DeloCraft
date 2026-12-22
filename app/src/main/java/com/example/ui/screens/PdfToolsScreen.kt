@@ -4,8 +4,21 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -38,10 +53,12 @@ import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -53,13 +70,16 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -71,6 +91,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,35 +101,55 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.AppContainer
 import com.example.data.local.StorageHelper
 import com.example.domain.model.CompressionTier
+import com.example.domain.model.PageOrientationOption
+import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PagesPerSheetConfig
+import com.example.domain.model.PagesPerSheetPreset
 import com.example.domain.model.PdfDocument
+import com.example.domain.model.SheetOrderOption
 import com.example.engine.PageManageSpec
 import com.example.engine.PdfEditorEngine
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.PasswordPromptDialog
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.DeloSapphire
 import com.example.ui.theme.DeloSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class PdfToolCategory(val label: String, val icon: ImageVector) {
     MANAGE_APPEND("Pages", Icons.Filled.NoteAdd),
@@ -116,7 +157,8 @@ enum class PdfToolCategory(val label: String, val icon: ImageVector) {
     LOCK_UNLOCK("Lock/Unlock", Icons.Filled.Lock),
     MERGE("Merge", Icons.Filled.MergeType),
     SPLIT("Split", Icons.Filled.CallSplit),
-    TO_IMAGES("To Images", Icons.Filled.Image)
+    TO_IMAGES("To Images", Icons.Filled.Image),
+    PAGES_PER_SHEET("Pages / Sheet", Icons.Filled.GridView)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,132 +265,161 @@ fun PdfToolsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = adaptive.overscanHorizontalPadding)
                     ) {
-                when (activeTool) {
-                    PdfToolCategory.MANAGE_APPEND -> ManagePagesToolView(
-                        doc = selectedDoc,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onPickDoc = { showDocPicker = true },
-                        onProcessing = { isProcessing = it },
-                        onResult = { res ->
-                            scope.launch {
-                                val registered = container.pdfRepository.registerCreatedPdf(
-                                    res.filePath, res.contentUri, res.displayName,
-                                    res.fileSizeBytes, res.pageCount, res.isPasswordProtected
+                        AnimatedContent(
+                            targetState = activeTool,
+                            transitionSpec = {
+                                (fadeIn(tween(220, easing = DeloMotion.AppleEase)) +
+                                    scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = DeloMotion.AppleEase)))
+                                    .togetherWith(fadeOut(tween(150, easing = DeloMotion.AppleEase)))
+                            },
+                            label = "pdf_tool_tab_transition"
+                        ) { tool ->
+                            when (tool) {
+                                PdfToolCategory.MANAGE_APPEND -> ManagePagesToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onResult = { res ->
+                                        scope.launch {
+                                            val registered = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, res.isPasswordProtected
+                                            )
+                                            snackbarHostState.showSnackbar("Saved ${registered.displayName}")
+                                            onOpenReader(registered.id)
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                                 )
-                                snackbarHostState.showSnackbar("Saved ${registered.displayName}")
-                                onOpenReader(registered.id)
-                            }
-                        },
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
 
-                    PdfToolCategory.COMPRESS -> CompressToolView(
-                        doc = selectedDoc,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onPickDoc = { showDocPicker = true },
-                        onProcessing = { isProcessing = it },
-                        onResult = { res ->
-                            scope.launch {
-                                val registered = container.pdfRepository.registerCreatedPdf(
-                                    res.filePath, res.contentUri, res.displayName,
-                                    res.fileSizeBytes, res.pageCount, res.isPasswordProtected
+                                PdfToolCategory.COMPRESS -> CompressToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onResult = { res ->
+                                        scope.launch {
+                                            val registered = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, res.isPasswordProtected
+                                            )
+                                            snackbarHostState.showSnackbar("Compressed PDF saved!")
+                                            selectedDoc = registered
+                                        }
+                                    },
+                                    onOpenResult = onOpenReader,
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                                 )
-                                snackbarHostState.showSnackbar("Compressed PDF saved!")
-                                selectedDoc = registered
-                            }
-                        },
-                        onOpenResult = onOpenReader,
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
 
-                    PdfToolCategory.LOCK_UNLOCK -> LockUnlockToolView(
-                        doc = selectedDoc,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onPickDoc = { showDocPicker = true },
-                        onProcessing = { isProcessing = it },
-                        onResult = { targetId, res ->
-                            scope.launch {
-                                if (selectedDoc?.filePath == res.filePath) {
-                                    container.pdfRepository.updateAfterEdit(
-                                        targetId, res.isPasswordProtected, res.fileSizeBytes, res.pageCount
-                                    )
-                                    selectedDoc = container.pdfRepository.getById(targetId)
-                                } else {
-                                    val reg = container.pdfRepository.registerCreatedPdf(
-                                        res.filePath, res.contentUri, res.displayName,
-                                        res.fileSizeBytes, res.pageCount, res.isPasswordProtected
-                                    )
-                                    selectedDoc = reg
-                                }
-                                snackbarHostState.showSnackbar(
-                                    if (res.isPasswordProtected) "PDF locked with AES password" else "PDF unlocked"
+                                PdfToolCategory.LOCK_UNLOCK -> LockUnlockToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onResult = { targetId, res ->
+                                        scope.launch {
+                                            if (selectedDoc?.filePath == res.filePath) {
+                                                container.pdfRepository.updateAfterEdit(
+                                                    targetId, res.isPasswordProtected, res.fileSizeBytes, res.pageCount
+                                                )
+                                                selectedDoc = container.pdfRepository.getById(targetId)
+                                            } else {
+                                                val reg = container.pdfRepository.registerCreatedPdf(
+                                                    res.filePath, res.contentUri, res.displayName,
+                                                    res.fileSizeBytes, res.pageCount, res.isPasswordProtected
+                                                )
+                                                selectedDoc = reg
+                                            }
+                                            snackbarHostState.showSnackbar(
+                                                if (res.isPasswordProtected) "PDF locked with AES password" else "PDF unlocked"
+                                            )
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.MERGE -> MergeToolView(
+                                    allDocs = allDocs,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onProcessing = { isProcessing = it },
+                                    onMerged = { res ->
+                                        scope.launch {
+                                            val reg = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, false
+                                            )
+                                            snackbarHostState.showSnackbar("Merged ${reg.pageCount} pages")
+                                            onOpenReader(reg.id)
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.SPLIT -> SplitToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onSplitDone = { results ->
+                                        scope.launch {
+                                            var firstId: Long? = null
+                                            for (r in results) {
+                                                val reg = container.pdfRepository.registerCreatedPdf(
+                                                    r.filePath, r.contentUri, r.displayName,
+                                                    r.fileSizeBytes, r.pageCount, false
+                                                )
+                                                if (firstId == null) firstId = reg.id
+                                            }
+                                            snackbarHostState.showSnackbar("Created ${results.size} split PDF(s)")
+                                            if (firstId != null && results.size == 1) {
+                                                onOpenReader(firstId)
+                                            }
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.TO_IMAGES -> PdfToImagesToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onExported = { count, ext ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Exported $count $ext image(s) to Gallery/Pictures/DeloCraft")
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.PAGES_PER_SHEET -> PagesPerSheetToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onCreated = { res ->
+                                        scope.launch {
+                                            val reg = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, false
+                                            )
+                                            snackbarHostState.showSnackbar("Created ${reg.pageCount} sheet(s): ${reg.displayName}")
+                                            onOpenReader(reg.id)
+                                        }
+                                    },
+                                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                                 )
                             }
-                        },
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
-
-                    PdfToolCategory.MERGE -> MergeToolView(
-                        allDocs = allDocs,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onProcessing = { isProcessing = it },
-                        onMerged = { res ->
-                            scope.launch {
-                                val reg = container.pdfRepository.registerCreatedPdf(
-                                    res.filePath, res.contentUri, res.displayName,
-                                    res.fileSizeBytes, res.pageCount, false
-                                )
-                                snackbarHostState.showSnackbar("Merged ${reg.pageCount} pages")
-                                onOpenReader(reg.id)
-                            }
-                        },
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
-
-                    PdfToolCategory.SPLIT -> SplitToolView(
-                        doc = selectedDoc,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onPickDoc = { showDocPicker = true },
-                        onProcessing = { isProcessing = it },
-                        onSplitDone = { results ->
-                            scope.launch {
-                                var firstId: Long? = null
-                                for (r in results) {
-                                    val reg = container.pdfRepository.registerCreatedPdf(
-                                        r.filePath, r.contentUri, r.displayName,
-                                        r.fileSizeBytes, r.pageCount, false
-                                    )
-                                    if (firstId == null) firstId = reg.id
-                                }
-                                snackbarHostState.showSnackbar("Created ${results.size} split PDF(s)")
-                                if (firstId != null && results.size == 1) {
-                                    onOpenReader(firstId)
-                                }
-                            }
-                        },
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
-
-                    PdfToolCategory.TO_IMAGES -> PdfToImagesToolView(
-                        doc = selectedDoc,
-                        container = container,
-                        isProcessing = isProcessing,
-                        onPickDoc = { showDocPicker = true },
-                        onProcessing = { isProcessing = it },
-                        onExported = { count, ext ->
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Exported $count $ext image(s) to Gallery/Pictures/DeloCraft")
-                            }
-                        },
-                        onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                    )
-                }
-            }
+                        }
+                    }
                 }
             }
         }
@@ -1026,6 +1097,595 @@ private fun PdfToImagesToolView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (isProcessing) "Exporting…" else "Export to Gallery")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagesPerSheetToolView(
+    doc: PdfDocument?,
+    container: AppContainer,
+    isProcessing: Boolean,
+    onPickDoc: () -> Unit,
+    onProcessing: (Boolean) -> Unit,
+    onCreated: (com.example.engine.GeneratedPdfResult) -> Unit,
+    onError: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var preset by remember { mutableStateOf(PagesPerSheetPreset.FOUR) }
+    var customCols by remember { mutableIntStateOf(2) }
+    var customRows by remember { mutableIntStateOf(2) }
+    var pageSize by remember { mutableStateOf(PageSizePreset.A4) }
+    var orientation by remember { mutableStateOf(PageOrientationOption.AUTO) }
+    var order by remember { mutableStateOf(SheetOrderOption.HORIZONTAL) }
+    var marginMm by remember { mutableFloatStateOf(8f) }
+    var cellGapMm by remember { mutableFloatStateOf(4f) }
+    var drawBorders by remember { mutableStateOf(true) }
+    var includeSheetNumbers by remember { mutableStateOf(false) }
+
+    var progressCurrent by remember { mutableIntStateOf(0) }
+    var progressTotal by remember { mutableIntStateOf(0) }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+
+    val availablePresets = remember {
+        listOf(
+            PagesPerSheetPreset.TWO,
+            PagesPerSheetPreset.FOUR,
+            PagesPerSheetPreset.SIX,
+            PagesPerSheetPreset.NINE,
+            PagesPerSheetPreset.SIXTEEN,
+            PagesPerSheetPreset.CUSTOM
+        )
+    }
+    val availableSizes = remember {
+        listOf(
+            PageSizePreset.A4,
+            PageSizePreset.US_LETTER,
+            PageSizePreset.LEGAL,
+            PageSizePreset.A3,
+            PageSizePreset.A5
+        )
+    }
+
+    val config = PagesPerSheetConfig(
+        preset = preset,
+        customCols = customCols,
+        customRows = customRows,
+        pageSize = pageSize,
+        orientation = orientation,
+        order = order,
+        marginMm = marginMm,
+        cellGapMm = cellGapMm,
+        drawCellBorders = drawBorders,
+        includeSheetNumbers = includeSheetNumbers
+    )
+
+    fun launchImposition(enteredPassword: String?) {
+        val targetDoc = doc ?: return
+        onProcessing(true)
+        progressCurrent = 0
+        progressTotal = ((targetDoc.pageCount.coerceAtLeast(1) + config.pagesPerSheet - 1) / config.pagesPerSheet).coerceAtLeast(1)
+        scope.launch {
+            container.pdfEditorEngine.imposePagesPerSheet(
+                doc = targetDoc,
+                config = config,
+                password = enteredPassword,
+                onProgress = { cur, total ->
+                    progressCurrent = cur
+                    progressTotal = total
+                }
+            ).onSuccess { res ->
+                onProcessing(false)
+                showPasswordDialog = false
+                passwordError = null
+                onCreated(res)
+            }.onFailure { err ->
+                onProcessing(false)
+                if (targetDoc.isPasswordProtected && enteredPassword != null) {
+                    passwordError = "Incorrect password. Please try again."
+                } else {
+                    onError(err.message ?: "Failed to create pages-per-sheet PDF.")
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SelectedPdfSelectorCard(doc = doc, container = container, onPick = onPickDoc)
+
+        // Live Animated Sheet Preview Card
+        PagesPerSheetToolPreview(
+            config = config,
+            sourcePageCount = doc?.pageCount ?: 4
+        )
+
+        // Pages Per Sheet Grid Presets
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pages Per Sheet",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${config.effectiveCols}×${config.effectiveRows} (${config.pagesPerSheet}/sheet)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availablePresets.forEach { option ->
+                        FilterChip(
+                            selected = preset == option,
+                            onClick = {
+                                preset = option
+                                if (option != PagesPerSheetPreset.CUSTOM) {
+                                    customCols = option.cols
+                                    customRows = option.rows
+                                }
+                            },
+                            label = { Text(option.label) },
+                            modifier = Modifier.testTag("nup_preset_${option.name.lowercase()}")
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = preset == PagesPerSheetPreset.CUSTOM,
+                    enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GridDimensionStepper(
+                            label = "Columns",
+                            value = customCols,
+                            onDecrement = { if (customCols > 1) customCols-- },
+                            onIncrement = { if (customCols < 6) customCols++ },
+                            modifier = Modifier.weight(1f)
+                        )
+                        GridDimensionStepper(
+                            label = "Rows",
+                            value = customRows,
+                            onDecrement = { if (customRows > 1) customRows-- },
+                            onIncrement = { if (customRows < 6) customRows++ },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = "Reading Order",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SheetOrderOption.entries.forEach { ord ->
+                        FilterChip(
+                            selected = order == ord,
+                            onClick = { order = ord },
+                            label = { Text(ord.label) },
+                            modifier = Modifier.testTag("nup_order_${ord.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sheet Size, Orientation, Margin & Spacing
+        LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Output Sheet Size & Orientation",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableSizes.forEach { sizeOption ->
+                        FilterChip(
+                            selected = pageSize == sizeOption,
+                            onClick = { pageSize = sizeOption },
+                            label = { Text(sizeOption.label.substringBefore(" (")) },
+                            modifier = Modifier.testTag("nup_size_${sizeOption.name.lowercase()}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PageOrientationOption.entries.forEach { orient ->
+                        FilterChip(
+                            selected = orientation == orient,
+                            onClick = { orientation = orient },
+                            label = { Text(orient.label) },
+                            modifier = Modifier.testTag("nup_orient_${orient.name.lowercase()}")
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Outer Sheet Margin", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text("${marginMm.roundToInt()} mm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+                Slider(
+                    value = marginMm,
+                    onValueChange = { marginMm = it.coerceIn(0f, 32f) },
+                    valueRange = 0f..32f,
+                    modifier = Modifier.testTag("nup_margin_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Page Cell Gap", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text("${cellGapMm.roundToInt()} mm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+                Slider(
+                    value = cellGapMm,
+                    onValueChange = { cellGapMm = it.coerceIn(0f, 16f) },
+                    valueRange = 0f..16f,
+                    modifier = Modifier.testTag("nup_gap_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Draw Page Border", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Crisp hairline frame around each imposed page", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = drawBorders, onCheckedChange = { drawBorders = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Sheet Numbers", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Show subtle footer (e.g. 1 / 3)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = includeSheetNumbers, onCheckedChange = { includeSheetNumbers = it })
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = isProcessing && progressTotal > 0) {
+            val targetProgress = (progressCurrent.toFloat() / progressTotal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            val smoothProgress by animateFloatAsState(
+                targetValue = targetProgress,
+                animationSpec = tween(180, easing = DeloMotion.AppleEase),
+                label = "nup_progress"
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Rendering sheet $progressCurrent of $progressTotal…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                LinearProgressIndicator(
+                    progress = { smoothProgress },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Button(
+            onClick = {
+                val selected = doc ?: return@Button
+                if (selected.isPasswordProtected) {
+                    passwordError = null
+                    showPasswordDialog = true
+                } else {
+                    launchImposition(null)
+                }
+            },
+            enabled = doc != null && !isProcessing,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("nup_apply_button")
+        ) {
+            if (isProcessing) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Creating Sheets…")
+            } else {
+                val outSheets = if (doc != null && doc.pageCount > 0) {
+                    ((doc.pageCount + config.pagesPerSheet - 1) / config.pagesPerSheet).coerceAtLeast(1)
+                } else 0
+                Text(
+                    if (doc != null && outSheets > 0) {
+                        "Create ${config.pagesPerSheet}-per-Sheet PDF ($outSheets sheet${if (outSheets == 1) "" else "s"})"
+                    } else {
+                        "Select a PDF First"
+                    }
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+
+    if (showPasswordDialog && doc != null) {
+        PasswordPromptDialog(
+            title = "Unlock PDF for Layout",
+            subtitle = "Enter the password for ${doc.displayName}",
+            confirmLabel = "Unlock & Create",
+            errorMessage = passwordError,
+            onDismiss = { showPasswordDialog = false },
+            onConfirm = { entered -> launchImposition(entered) }
+        )
+    }
+}
+
+@Composable
+private fun GridDimensionStepper(
+    label: String,
+    value: Int,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onDecrement,
+                enabled = value > 1
+            ) {
+                Icon(Icons.Filled.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(18.dp))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "$value",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            IconButton(
+                onClick = onIncrement,
+                enabled = value < 6
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Increase $label", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagesPerSheetToolPreview(
+    config: PagesPerSheetConfig,
+    sourcePageCount: Int
+) {
+    val cols = config.effectiveCols
+    val rows = config.effectiveRows
+    val perSheet = config.pagesPerSheet
+    val baseW = config.pageSize.widthPt
+    val baseH = config.pageSize.heightPt
+    val (effW, effH) = when (config.orientation) {
+        PageOrientationOption.PORTRAIT -> min(baseW, baseH) to max(baseW, baseH)
+        PageOrientationOption.LANDSCAPE -> max(baseW, baseH) to min(baseW, baseH)
+        PageOrientationOption.AUTO -> if (cols > rows) max(baseW, baseH) to min(baseW, baseH) else min(baseW, baseH) to max(baseW, baseH)
+    }
+
+    val animatedAspect by animateFloatAsState(
+        targetValue = (effW / effH.coerceAtLeast(1f)).coerceIn(0.55f, 1.85f),
+        animationSpec = DeloMotion.snappySpring(),
+        label = "nup_preview_aspect"
+    )
+    val animatedMarginFrac by animateFloatAsState(
+        targetValue = (config.marginMm / 130f).coerceIn(0f, 0.22f),
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "nup_preview_margin"
+    )
+    val animatedGapFrac by animateFloatAsState(
+        targetValue = (config.cellGapMm / 110f).coerceIn(0f, 0.12f),
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "nup_preview_gap"
+    )
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (config.drawCellBorders) 0.78f else 0f,
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "nup_preview_border"
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val effectiveSourcePages = sourcePageCount.coerceAtLeast(1)
+    val outputSheets = ((effectiveSourcePages + perSheet - 1) / perSheet).coerceAtLeast(1)
+
+    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(width = 88.dp, height = 94.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (animatedAspect >= 1f) {
+                                Modifier.fillMaxWidth().aspectRatio(animatedAspect)
+                            } else {
+                                Modifier.height(88.dp).aspectRatio(animatedAspect)
+                            }
+                        )
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val mPx = min(size.width, size.height) * animatedMarginFrac
+                        val footerPx = if (config.includeSheetNumbers) size.height * 0.10f else 0f
+                        val availW = (size.width - mPx * 2f).coerceAtLeast(8f)
+                        val availH = (size.height - mPx * 2f - footerPx).coerceAtLeast(8f)
+
+                        if (mPx > 1f) {
+                            drawRect(
+                                color = DeloSapphire.copy(alpha = 0.42f),
+                                topLeft = Offset(mPx, mPx),
+                                size = Size(availW, availH),
+                                style = Stroke(
+                                    width = 0.9.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 3f))
+                                )
+                            )
+                        }
+
+                        val gapPx = min(size.width, size.height) * animatedGapFrac
+                        val cellW = ((availW - gapPx * (cols - 1)) / cols).coerceAtLeast(3f)
+                        val cellH = ((availH - gapPx * (rows - 1)) / rows).coerceAtLeast(3f)
+
+                        for (slot in 0 until perSheet) {
+                            val (col, row) = when (config.order) {
+                                SheetOrderOption.HORIZONTAL -> (slot % cols) to (slot / cols)
+                                SheetOrderOption.VERTICAL -> (slot / rows) to (slot % rows)
+                            }
+                            val left = mPx + col * (cellW + gapPx)
+                            val top = mPx + row * (cellH + gapPx)
+
+                            drawRoundRect(
+                                color = DeloSapphire.copy(alpha = 0.18f),
+                                topLeft = Offset(left, top),
+                                size = Size(cellW, cellH),
+                                cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                            )
+                            if (borderAlpha > 0.01f) {
+                                drawRect(
+                                    color = Color(0xFF475569).copy(alpha = borderAlpha),
+                                    topLeft = Offset(left, top),
+                                    size = Size(cellW, cellH),
+                                    style = Stroke(width = 0.8.dp.toPx())
+                                )
+                            }
+                            if (perSheet <= 16 && cellW > 11f && cellH > 11f) {
+                                val layout = textMeasurer.measure(
+                                    text = "${slot + 1}",
+                                    style = TextStyle(
+                                        color = DeloSapphire,
+                                        fontSize = if (perSheet <= 6) 8.sp else 6.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                                drawText(
+                                    textLayoutResult = layout,
+                                    topLeft = Offset(
+                                        left + (cellW - layout.size.width) / 2f,
+                                        top + (cellH - layout.size.height) / 2f
+                                    )
+                                )
+                            }
+                        }
+
+                        if (config.includeSheetNumbers) {
+                            val barW = size.width * 0.24f
+                            drawRoundRect(
+                                color = Color(0xFF64748B),
+                                topLeft = Offset((size.width - barW) / 2f, size.height - footerPx * 0.65f),
+                                size = Size(barW, 2.dp.toPx()),
+                                cornerRadius = CornerRadius(2f, 2f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "Live Sheet Layout",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${config.pagesPerSheet} pages/sheet (${cols}×${rows}) • ${config.order.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${config.pageSize.label.substringBefore(" (")} • ${config.orientation.label} • Margin ${config.marginMm.roundToInt()}mm • Gap ${config.cellGapMm.roundToInt()}mm",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$effectiveSourcePages input page${if (effectiveSourcePages == 1) "" else "s"} → $outputSheets output sheet${if (outputSheets == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }

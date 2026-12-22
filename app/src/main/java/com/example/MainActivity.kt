@@ -2,11 +2,11 @@ package com.example
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,16 +44,43 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.WorkspaceScreen
 import com.example.ui.theme.DeloCraftTheme
+import com.example.ui.theme.DeloMotion
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 
 class MainActivity : ComponentActivity() {
+    private val pendingIncomingPdfUri = mutableStateOf<Uri?>(null)
+
+    private fun extractPdfUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            }
+            else -> null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPdfUri(intent)?.let { uri ->
+            pendingIncomingPdfUri.value = uri
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val incomingPdfUri: Uri? = if (intent?.action == Intent.ACTION_VIEW) {
-            intent.data
-        } else null
+        if (savedInstanceState == null) {
+            pendingIncomingPdfUri.value = extractPdfUri(intent)
+        }
 
         val appContainer = (application as DeloCraftApp).container
 
@@ -82,52 +110,66 @@ class MainActivity : ComponentActivity() {
                     factory = SharedWorkspaceViewModel.factory(context, appContainer)
                 )
 
-                // Handle external "Open with DeloCraft" PDF VIEW intents
-                LaunchedEffect(incomingPdfUri) {
-                    if (incomingPdfUri != null) {
-                        val imported = appContainer.pdfRepository.importSafPdf(incomingPdfUri)
+                val splashCompleted = remember { mutableStateOf(false) }
+                val pendingIncomingDocId = remember { mutableStateOf<Long?>(null) }
+
+                // Handle external "Open with DeloCraft" / Share PDF intents safely once per intent
+                val incomingUri = pendingIncomingPdfUri.value
+                LaunchedEffect(incomingUri) {
+                    if (incomingUri != null) {
+                        pendingIncomingPdfUri.value = null
+                        val imported = appContainer.pdfRepository.importSafPdf(incomingUri)
                         if (imported != null) {
-                            navController.navigate(DeloRoute.PdfReader(imported.id)) {
-                                launchSingleTop = true
+                            if (splashCompleted.value) {
+                                navController.navigate(DeloRoute.PdfReader(imported.id)) {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                pendingIncomingDocId.value = imported.id
                             }
                         }
                     }
                 }
 
-                val appleLaunchEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                val appleLaunchEase = remember { DeloMotion.AppleEase }
                 NavHost(
                     navController = navController,
                     startDestination = DeloRoute.Splash,
                     enterTransition = {
                         fadeIn(tween(navMs, easing = appleLaunchEase)) +
-                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 14 }
+                            scaleIn(tween(navMs, easing = appleLaunchEase), initialScale = 0.975f) +
+                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 16 }
                     },
                     exitTransition = {
-                        fadeOut(tween((navMs * 0.78f).toInt())) +
-                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 18 }
+                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase)) +
+                            scaleOut(tween((navMs * 0.90f).toInt(), easing = appleLaunchEase), targetScale = 0.985f) +
+                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 20 }
                     },
                     popEnterTransition = {
                         fadeIn(tween(navMs, easing = appleLaunchEase)) +
-                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 18 }
+                            scaleIn(tween(navMs, easing = appleLaunchEase), initialScale = 0.985f) +
+                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 20 }
                     },
                     popExitTransition = {
-                        fadeOut(tween((navMs * 0.78f).toInt())) +
-                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 14 }
+                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase)) +
+                            scaleOut(tween((navMs * 0.90f).toInt(), easing = appleLaunchEase), targetScale = 0.975f) +
+                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 16 }
                     }
                 ) {
                     composable<DeloRoute.Splash>(
-                        enterTransition = { fadeIn(tween(140, easing = appleLaunchEase)) },
+                        enterTransition = { fadeIn(tween(120, easing = appleLaunchEase)) },
                         exitTransition = {
-                            fadeOut(tween((navMs * 1.15f).toInt(), easing = appleLaunchEase)) +
+                            fadeOut(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
                                 scaleOut(
-                                    animationSpec = tween((navMs * 1.15f).toInt(), easing = appleLaunchEase),
-                                    targetScale = 1.08f
+                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
+                                    targetScale = 1.07f
                                 )
                         }
                     ) {
                         SplashScreen(
                             splashDurationMs = profile.splashDurationMs,
                             onFinished = {
+                                splashCompleted.value = true
                                 val nextRoute = if (StoragePermissionHelper.hasFileManagerPermission(context)) {
                                     DeloRoute.Home
                                 } else {
@@ -136,15 +178,22 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate(nextRoute) {
                                     popUpTo(DeloRoute.Splash) { inclusive = true }
                                 }
+                                val docId = pendingIncomingDocId.value
+                                if (docId != null) {
+                                    pendingIncomingDocId.value = null
+                                    navController.navigate(DeloRoute.PdfReader(docId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             }
                         )
                     }
 
                     composable<DeloRoute.PermissionGate>(
                         enterTransition = {
-                            fadeIn(tween((navMs * 1.2f).toInt(), easing = appleLaunchEase)) +
+                            fadeIn(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
                                 scaleIn(
-                                    animationSpec = tween((navMs * 1.2f).toInt(), easing = appleLaunchEase),
+                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
                                     initialScale = 0.94f
                                 )
                         }
@@ -164,9 +213,9 @@ class MainActivity : ComponentActivity() {
 
                     composable<DeloRoute.Home>(
                         enterTransition = {
-                            fadeIn(tween((navMs * 1.2f).toInt(), easing = appleLaunchEase)) +
+                            fadeIn(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
                                 scaleIn(
-                                    animationSpec = tween((navMs * 1.2f).toInt(), easing = appleLaunchEase),
+                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
                                     initialScale = 0.94f
                                 )
                         }

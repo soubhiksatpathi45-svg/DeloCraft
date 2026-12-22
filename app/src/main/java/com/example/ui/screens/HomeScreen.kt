@@ -3,7 +3,13 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -135,6 +141,7 @@ import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 
 private val HomeQuickTools = listOf(
@@ -422,7 +429,11 @@ fun HomeScreen(
                         }
 
                 // Expandable Search Bar + Recent Search Chips
-                AnimatedVisibility(visible = uiState.isSearchActive) {
+                AnimatedVisibility(
+                    visible = uiState.isSearchActive,
+                    enter = fadeIn(DeloMotion.smoothTween(200)) + expandVertically(DeloMotion.smoothTween(240)),
+                    exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(200))
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -475,7 +486,11 @@ fun HomeScreen(
                 }
 
                 // Draft Recovery Banner
-                AnimatedVisibility(visible = hasDraft) {
+                AnimatedVisibility(
+                    visible = hasDraft,
+                    enter = fadeIn(DeloMotion.smoothTween(220)) + expandVertically(DeloMotion.smoothTween(260)),
+                    exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(220))
+                ) {
                     LiquidGlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -514,7 +529,15 @@ fun HomeScreen(
                     }
                 }
 
-                if (currentSection == BottomSection.HOME) {
+                AnimatedContent(
+                    targetState = currentSection,
+                    transitionSpec = {
+                        fadeIn(DeloMotion.smoothTween(210)) togetherWith fadeOut(DeloMotion.smoothTween(150))
+                    },
+                    label = "home_section_switch"
+                ) { section ->
+                Column(modifier = Modifier.fillMaxSize()) {
+                if (section == BottomSection.HOME) {
                     // Home Tab: Adaptive 4x2 or 8x1 Quick Action Grid + "All (N)" Header + Liquid Glass PDF List/Grid
                     HomeQuickToolsGrid(
                         columns = adaptive.quickActionColumns,
@@ -651,7 +674,14 @@ fun HomeScreen(
                         )
                     }
 
-                    if (docs.isEmpty() || !uiState.isGridView) {
+                    AnimatedContent(
+                        targetState = (docs.isEmpty() || !uiState.isGridView),
+                        transitionSpec = {
+                            fadeIn(DeloMotion.smoothTween(200)) togetherWith fadeOut(DeloMotion.smoothTween(140))
+                        },
+                        label = "files_view_mode"
+                    ) { useListView ->
+                    if (useListView) {
                         HomeDocumentList(
                             docs = docs,
                             uiState = uiState,
@@ -683,6 +713,7 @@ fun HomeScreen(
                                 contentType = { "pdf_grid_card" }
                             ) { doc ->
                                 val isSelected = doc.id in uiState.selectedIds
+                                Box(modifier = Modifier.animateItem(fadeInSpec = DeloMotion.smoothTween(200), fadeOutSpec = DeloMotion.smoothTween(140), placementSpec = DeloMotion.snappySpring())) {
                                 PdfGridItemCard(
                                     doc = doc,
                                     searchQuery = uiState.searchQuery,
@@ -702,9 +733,13 @@ fun HomeScreen(
                                     onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
                                     onMoreClick = { overflowDoc = doc }
                                 )
+                                }
                             }
                         }
                     }
+                    }
+                }
+                }
                 }
             }
         }
@@ -893,12 +928,15 @@ fun HomeScreen(
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    showMergeDialog = false
-                    homeViewModel.mergeSelected(docs, mergedName) { created ->
-                        onNavigateToReader(created.id)
+                Button(
+                    enabled = mergedName.isNotBlank(),
+                    onClick = {
+                        showMergeDialog = false
+                        homeViewModel.mergeSelected(docs, mergedName) { created ->
+                            onNavigateToReader(created.id)
+                        }
                     }
-                }) {
+                ) {
                     Text("Merge")
                 }
             },
@@ -1010,27 +1048,35 @@ private fun HomeDocumentList(
                 contentType = { "pdf_list_card" }
             ) { doc ->
                 val isSelected = doc.id in uiState.selectedIds
-                PdfListItemCard(
-                    doc = doc,
-                    searchQuery = uiState.searchQuery,
-                    isSelectionMode = uiState.isSelectionMode,
-                    isSelected = isSelected,
-                    renderCache = container.pdfRenderCache,
-                    onClick = {
-                        if (uiState.isSelectionMode) {
-                            homeViewModel.toggleItemSelected(doc.id)
-                        } else {
-                            if (uiState.searchQuery.isNotBlank()) {
-                                homeViewModel.commitRecentSearch(uiState.searchQuery)
+                Box(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = DeloMotion.smoothTween(200),
+                        fadeOutSpec = DeloMotion.smoothTween(140),
+                        placementSpec = DeloMotion.snappySpring()
+                    )
+                ) {
+                    PdfListItemCard(
+                        doc = doc,
+                        searchQuery = uiState.searchQuery,
+                        isSelectionMode = uiState.isSelectionMode,
+                        isSelected = isSelected,
+                        renderCache = container.pdfRenderCache,
+                        onClick = {
+                            if (uiState.isSelectionMode) {
+                                homeViewModel.toggleItemSelected(doc.id)
+                            } else {
+                                if (uiState.searchQuery.isNotBlank()) {
+                                    homeViewModel.commitRecentSearch(uiState.searchQuery)
+                                }
+                                onNavigateToReader(doc.id)
                             }
-                            onNavigateToReader(doc.id)
-                        }
-                    },
-                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                    onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
-                    onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
-                    onMoreClick = { onOverflowClick(doc) }
-                )
+                        },
+                        onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
+                        onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
+                        onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
+                        onMoreClick = { onOverflowClick(doc) }
+                    )
+                }
             }
         }
     } else {
@@ -1051,18 +1097,10 @@ private fun HomeDocumentList(
             ) { doc ->
                 val isSelected = doc.id in uiState.selectedIds
                 Box(
-                    modifier = Modifier.combinedClickable(
-                        onClick = {
-                            if (uiState.isSelectionMode) {
-                                homeViewModel.toggleItemSelected(doc.id)
-                            } else {
-                                if (uiState.searchQuery.isNotBlank()) {
-                                    homeViewModel.commitRecentSearch(uiState.searchQuery)
-                                }
-                                onNavigateToReader(doc.id)
-                            }
-                        },
-                        onLongClick = { homeViewModel.toggleSelectionMode(doc.id) }
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = DeloMotion.smoothTween(200),
+                        fadeOutSpec = DeloMotion.smoothTween(140),
+                        placementSpec = DeloMotion.snappySpring()
                     )
                 ) {
                     PdfListItemCard(
@@ -1110,8 +1148,7 @@ private fun PdfGridItemCard(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(16.dp),
         accentBorderColor = if (isSelected) MaterialTheme.colorScheme.secondary else null,
-        selected = isSelected,
-        onClick = onClick
+        selected = isSelected
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box {

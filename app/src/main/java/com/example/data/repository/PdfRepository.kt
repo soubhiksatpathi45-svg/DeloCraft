@@ -48,6 +48,7 @@ class PdfRepository(
 
         // 2. Scan device MediaStore + DeloCraft folders (skipping re-inspection for unchanged PDFs)
         val existingByPath = existing.associateBy { it.filePath }
+        val existingByUri = existing.mapNotNull { doc -> doc.contentUri?.let { it to doc } }.toMap()
         val knownMetadata = existingByPath.mapValues { (_, doc) ->
             com.example.data.local.CachedPdfMeta(
                 fileSizeBytes = doc.fileSizeBytes,
@@ -59,8 +60,9 @@ class PdfRepository(
         val scanned = scanner.scanDevicePdfs(knownMetadata)
         for (info in scanned) {
             val prev = existingByPath[info.filePath]
+                ?: info.contentUri?.let { existingByUri[it] }
             if (prev == null) {
-                pdfDao.upsert(
+                pdfDao.insertIgnore(
                     PdfDocumentEntity(
                         filePath = info.filePath,
                         contentUri = info.contentUri,
@@ -76,7 +78,9 @@ class PdfRepository(
             } else if (
                 prev.fileSizeBytes != info.fileSizeBytes ||
                 prev.pageCount != info.pageCount ||
-                prev.isPasswordProtected != info.isPasswordProtected
+                prev.isPasswordProtected != info.isPasswordProtected ||
+                (info.contentUri != null && prev.contentUri != info.contentUri) ||
+                prev.displayName != info.displayName
             ) {
                 pdfDao.update(
                     prev.copy(
@@ -107,8 +111,9 @@ class PdfRepository(
     ): PdfDocument = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val existing = pdfDao.getByPath(filePath)
-        val entity = if (existing != null) {
-            existing.copy(
+            ?: contentUri?.let { pdfDao.getByContentUri(it) }
+        if (existing != null) {
+            val updated = existing.copy(
                 contentUri = contentUri ?: existing.contentUri,
                 displayName = displayName,
                 fileSizeBytes = fileSizeBytes,
@@ -118,8 +123,10 @@ class PdfRepository(
                 isCreatedByApp = isCreatedByApp || existing.isCreatedByApp,
                 isPasswordProtected = isPasswordProtected
             )
+            pdfDao.update(updated)
+            pdfDao.getById(existing.id)?.toDomain() ?: updated.toDomain()
         } else {
-            PdfDocumentEntity(
+            val entity = PdfDocumentEntity(
                 filePath = filePath,
                 contentUri = contentUri,
                 displayName = displayName,
@@ -131,10 +138,16 @@ class PdfRepository(
                 isCreatedByApp = isCreatedByApp,
                 isPasswordProtected = isPasswordProtected
             )
+            val rowId = pdfDao.insertIgnore(entity)
+            val resolvedId = if (rowId != -1L) {
+                rowId
+            } else {
+                pdfDao.getByPath(filePath)?.id
+                    ?: contentUri?.let { pdfDao.getByContentUri(it)?.id }
+                    ?: rowId
+            }
+            pdfDao.getById(resolvedId)?.toDomain() ?: entity.copy(id = resolvedId).toDomain()
         }
-        val rowId = pdfDao.upsert(entity)
-        val resolvedId = if (existing != null) existing.id else rowId
-        pdfDao.getById(resolvedId)?.toDomain() ?: entity.copy(id = resolvedId).toDomain()
     }
 
     suspend fun importSafPdf(uri: Uri): PdfDocument? = withContext(Dispatchers.IO) {
@@ -146,27 +159,42 @@ class PdfRepository(
         }
         val info = scanner.inspectUri(uri) ?: return@withContext null
         val existing = pdfDao.getByPath(info.filePath)
-        val entity = existing?.copy(
-            displayName = info.displayName,
-            fileSizeBytes = info.fileSizeBytes,
-            pageCount = info.pageCount,
-            modifiedAt = info.modifiedAt,
-            isPasswordProtected = info.isPasswordProtected
-        ) ?: PdfDocumentEntity(
-            filePath = info.filePath,
-            contentUri = info.contentUri,
-            displayName = info.displayName,
-            fileSizeBytes = info.fileSizeBytes,
-            pageCount = info.pageCount,
-            createdAt = info.createdAt,
-            modifiedAt = info.modifiedAt,
-            lastOpenedAt = System.currentTimeMillis(),
-            isCreatedByApp = false,
-            isPasswordProtected = info.isPasswordProtected
-        )
-        val id = pdfDao.upsert(entity)
-        val resolved = if (existing != null) existing.id else id
-        pdfDao.getById(resolved)?.toDomain()
+            ?: info.contentUri?.let { pdfDao.getByContentUri(it) }
+        if (existing != null) {
+            val updated = existing.copy(
+                displayName = info.displayName,
+                fileSizeBytes = info.fileSizeBytes,
+                pageCount = info.pageCount,
+                modifiedAt = info.modifiedAt,
+                lastOpenedAt = System.currentTimeMillis(),
+                isPasswordProtected = info.isPasswordProtected,
+                contentUri = info.contentUri ?: existing.contentUri
+            )
+            pdfDao.update(updated)
+            pdfDao.getById(existing.id)?.toDomain() ?: updated.toDomain()
+        } else {
+            val entity = PdfDocumentEntity(
+                filePath = info.filePath,
+                contentUri = info.contentUri,
+                displayName = info.displayName,
+                fileSizeBytes = info.fileSizeBytes,
+                pageCount = info.pageCount,
+                createdAt = info.createdAt,
+                modifiedAt = info.modifiedAt,
+                lastOpenedAt = System.currentTimeMillis(),
+                isCreatedByApp = false,
+                isPasswordProtected = info.isPasswordProtected
+            )
+            val id = pdfDao.insertIgnore(entity)
+            val resolved = if (id != -1L) {
+                id
+            } else {
+                pdfDao.getByPath(info.filePath)?.id
+                    ?: info.contentUri?.let { pdfDao.getByContentUri(it)?.id }
+                    ?: id
+            }
+            pdfDao.getById(resolved)?.toDomain()
+        }
     }
 
     suspend fun setFavorite(id: Long, favorite: Boolean) = withContext(Dispatchers.IO) {
@@ -183,30 +211,53 @@ class PdfRepository(
     }
 
     suspend fun renameDocument(doc: PdfDocument, newBaseName: String): PdfDocument? = withContext(Dispatchers.IO) {
-        val cleanName = storageHelper.sanitizeFileName(newBaseName) + ".pdf"
+        val cleanBase = storageHelper.sanitizeFileName(newBaseName)
+        val cleanName = "$cleanBase.pdf"
+        if (cleanName == doc.displayName) return@withContext doc
+
+        var finalDisplayName = cleanName
         var newPath = doc.filePath
         var newUri = doc.contentUri
 
         if (!doc.filePath.startsWith("content://")) {
             val file = File(doc.filePath)
-            if (file.exists() && file.parentFile != null) {
-                val target = storageHelper.resolveUniqueFile(file.parentFile!!, cleanName)
-                if (file.renameTo(target)) {
-                    newPath = target.absolutePath
+            val parent = file.parentFile ?: return@withContext null
+            if (!file.exists()) return@withContext null
+            val target = storageHelper.resolveUniqueFile(parent, cleanName)
+            if (!file.renameTo(target)) {
+                return@withContext null
+            }
+            finalDisplayName = target.name
+            newPath = target.absolutePath
+            if (doc.contentUri != null && doc.contentUri.startsWith("content://media/") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val updated = runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, finalDisplayName)
+                    }
+                    context.contentResolver.update(Uri.parse(doc.contentUri), values, null, null)
+                }.getOrDefault(0)
+                if (updated <= 0) {
                     newUri = storageHelper.getShareableUri(target)?.toString()
                 }
+            } else {
+                newUri = storageHelper.getShareableUri(target)?.toString()
             }
-        } else if (doc.contentUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
+        } else if (doc.contentUri != null && doc.contentUri.startsWith("content://media/") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val updated = runCatching {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
                 }
                 context.contentResolver.update(Uri.parse(doc.contentUri), values, null, null)
+            }.getOrDefault(0)
+            if (updated <= 0) {
+                return@withContext null
             }
+        } else {
+            return@withContext null
         }
 
         val now = System.currentTimeMillis()
-        pdfDao.updateRename(doc.id, cleanName, newPath, newUri, now)
+        pdfDao.updateRename(doc.id, finalDisplayName, newPath, newUri, now)
         pdfDao.getById(doc.id)?.toDomain()
     }
 

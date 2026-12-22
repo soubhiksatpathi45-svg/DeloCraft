@@ -168,7 +168,8 @@ class DevicePdfScanner(
                     val id = cursor.getLong(idCol)
                     val contentUri = ContentUris.withAppendedId(collection, id)
                     val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
-                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else -1L
+                    if (size == 0L) continue
                     val addedSec = if (addedCol >= 0) cursor.getLong(addedCol) else 0L
                     val modSec = if (modCol >= 0) cursor.getLong(modCol) else 0L
                     val relPath = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
@@ -191,7 +192,7 @@ class DevicePdfScanner(
                         filePath = canonicalPath,
                         contentUri = contentUri.toString(),
                         displayName = name,
-                        fileSizeBytes = size,
+                        fileSizeBytes = size.coerceAtLeast(0L),
                         pageCount = pages,
                         createdAt = if (addedSec > 0) addedSec * 1000L else modMs,
                         modifiedAt = modMs,
@@ -243,7 +244,7 @@ class DevicePdfScanner(
         val cached = knownMetadata[canonicalPath]
         if (cached != null &&
             cached.fileSizeBytes == size &&
-            cached.modifiedAt == modifiedAt &&
+            kotlin.math.abs(cached.modifiedAt - modifiedAt) < 2000L &&
             (cached.pageCount > 0 || cached.isPasswordProtected)
         ) {
             return cached.pageCount to cached.isPasswordProtected
@@ -270,7 +271,13 @@ class DevicePdfScanner(
             val validHeader = runCatching {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val buf = ByteArray(5)
-                    stream.read(buf) == 5 && String(buf) == "%PDF-"
+                    var total = 0
+                    while (total < 5) {
+                        val read = stream.read(buf, total, 5 - total)
+                        if (read <= 0) break
+                        total += read
+                    }
+                    total == 5 && String(buf, Charsets.US_ASCII) == "%PDF-"
                 } ?: false
             }.getOrDefault(false)
             if (!validHeader) return null

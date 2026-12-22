@@ -110,8 +110,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 8L * 1024L * 1024L,
                     maxParallelWorkers = 1,
                     reducedGlassEffects = true,
-                    splashDurationMs = 420L,
-                    navTransitionDurationMs = 150
+                    splashDurationMs = 620L,
+                    navTransitionDurationMs = 170
                 )
             } else {
                 val thumbCacheKb = (memoryClassMb * 1024 / 6).coerceIn(16 * 1024, 64 * 1024)
@@ -133,8 +133,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 24L * 1024L * 1024L,
                     maxParallelWorkers = cpuCores.coerceIn(2, 4),
                     reducedGlassEffects = false,
-                    splashDurationMs = 560L,
-                    navTransitionDurationMs = 190
+                    splashDurationMs = 980L,
+                    navTransitionDurationMs = 210
                 )
             }
         }

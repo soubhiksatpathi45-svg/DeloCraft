@@ -154,7 +154,7 @@ fun ImageEditorScreen(
     val scope = rememberCoroutineScope()
     val safeInitial = initialIndex.coerceIn(0, images.lastIndex)
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { images.size })
-    val currentImage = images[pagerState.currentPage]
+    val currentImage = images.getOrNull(pagerState.currentPage) ?: images.last()
     var activeTab by remember { mutableStateOf(EditorTab.CROP) }
     var applyFilterToAll by remember { mutableStateOf(false) }
     var isAutoDetecting by remember { mutableStateOf(false) }
@@ -607,18 +607,23 @@ fun ImageEditorScreen(
                                     ) {
                                         Button(
                                             onClick = {
+                                                val targetId = currentImage.id
+                                                val targetPath = currentImage.sourcePath
                                                 isAutoDetecting = true
                                                 scope.launch {
                                                     val detected = withContext(Dispatchers.Default) {
-                                                        container.imageEngine.autoDetectPageBounds(currentImage.sourcePath)
+                                                        container.imageEngine.autoDetectPageBounds(targetPath)
                                                     }
-                                                    draftCorners = detected
-                                                    updateEdit {
-                                                        it.copy(
+                                                    if (currentImage.id == targetId) {
+                                                        draftCorners = detected
+                                                    }
+                                                    workspaceViewModel.updateImageEdit(
+                                                        targetId,
+                                                        (images.firstOrNull { it.id == targetId }?.editConfig ?: currentImage.editConfig).copy(
                                                             perspectiveCorners = detected,
                                                             cropRect = NormalizedRect()
                                                         )
-                                                    }
+                                                    )
                                                     isAutoDetecting = false
                                                 }
                                             },

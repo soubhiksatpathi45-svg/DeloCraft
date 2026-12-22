@@ -27,11 +27,17 @@ interface PdfDocumentDao {
     @Query("SELECT * FROM pdf_documents WHERE filePath = :filePath LIMIT 1")
     suspend fun getByPath(filePath: String): PdfDocumentEntity?
 
+    @Query("SELECT * FROM pdf_documents WHERE contentUri = :contentUri LIMIT 1")
+    suspend fun getByContentUri(contentUri: String): PdfDocumentEntity?
+
     @Query("SELECT * FROM pdf_documents")
     suspend fun getAllSnapshot(): List<PdfDocumentEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: PdfDocumentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: PdfDocumentEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(entities: List<PdfDocumentEntity>)

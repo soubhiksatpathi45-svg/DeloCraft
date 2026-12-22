@@ -12,7 +12,9 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,6 +40,7 @@ class PdfRenderCache(
     }
 
     private val renderMutex = Mutex()
+    @Volatile private var prefetchJob: kotlinx.coroutines.Job? = null
 
     fun updateProfile(profile: DevicePerformanceProfile) {
         performanceProfile = profile
@@ -117,6 +120,52 @@ class PdfRenderCache(
             memoryCache.put(key, bmp)
         }
         bmp
+    }
+
+    fun prefetchPages(
+        scope: CoroutineScope,
+        pathOrUri: String,
+        currentPage: Int,
+        pageCount: Int,
+        targetWidthPx: Int,
+        nightMode: Boolean
+    ) {
+        if (pageCount <= 1) return
+        val profile = performanceProfile
+        val radius = if (profile.isBudgetTier) 1 else 2
+        val effectiveW = targetWidthPx.coerceIn(180, profile.maxReaderPageWidthPx)
+        val config = profile.readerBitmapConfig
+
+        val offsets = buildList {
+            for (d in 1..radius) {
+                add(currentPage + d)
+                add(currentPage - d)
+            }
+        }.filter { it in 0 until pageCount }
+
+        if (offsets.isEmpty()) return
+
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            for (pageIdx in offsets) {
+                kotlinx.coroutines.currentCoroutineContext().let {
+                    if (!it[kotlinx.coroutines.Job]?.isActive.let { a -> a == true }) return@launch
+                }
+                val key = "page|$pathOrUri|$pageIdx|$effectiveW|$nightMode|${config.name}"
+                val cached = memoryCache.get(key)?.takeIf { !it.isRecycled }
+                if (cached != null) continue
+                val bmp = renderPageInternal(
+                    pathOrUri = pathOrUri,
+                    pageIndex = pageIdx,
+                    targetWidthPx = effectiveW,
+                    nightMode = nightMode,
+                    bitmapConfig = config
+                )
+                if (bmp != null) {
+                    memoryCache.put(key, bmp)
+                }
+            }
+        }
     }
 
     fun invalidateForDocument(pathOrUri: String) {

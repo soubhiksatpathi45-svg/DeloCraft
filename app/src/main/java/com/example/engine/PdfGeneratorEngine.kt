@@ -99,132 +99,215 @@ class PdfGeneratorEngine(
         config: ConversionConfig,
         onProgress: (currentPage: Int, totalPages: Int) -> Unit
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(images.isNotEmpty()) { "No images selected for PDF conversion." }
             val tempFile = storageHelper.createTempFile("gen_", ".pdf")
+            try {
+                val profile = performanceProfileProvider()
+                val memorySetting = profile.createPdfBoxMemorySetting(storageHelper.tempDir)
 
-            val profile = performanceProfileProvider()
-            val memorySetting = profile.createPdfBoxMemorySetting(storageHelper.tempDir)
+                val cols = config.effectiveCols.coerceIn(1, 6)
+                val rows = config.effectiveRows.coerceIn(1, 6)
+                val perSheet = (cols * rows).coerceAtLeast(1)
+                var actualPageCount = 0
 
-            PDDocument(memorySetting).use { document ->
-                val total = images.size
-                for ((index, item) in images.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    onProgress(index + 1, total)
+                PDDocument(memorySetting).use { document ->
+                val totalImages = images.size
+                if (perSheet == 1) {
+                    for ((index, item) in images.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        onProgress(index + 1, totalImages)
 
-                    val pageTier = item.editConfig.compressionTierOverride ?: config.compressionTier
-                    val effectiveMaxEdge = min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
-                    val effectiveQuality = if (item.editConfig.compressionTierOverride != null) {
-                        pageTier.jpegQuality
-                    } else {
-                        (config.customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
+                        val pageTier = item.editConfig.compressionTierOverride ?: config.compressionTier
+                        val effectiveMaxEdge = min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
+                        val effectiveQuality = if (item.editConfig.compressionTierOverride != null) {
+                            pageTier.jpegQuality
+                        } else {
+                            (config.customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
+                        }
+
+                        val bitmap = imageEngine.processBitmapForExport(
+                            sourcePath = item.sourcePath,
+                            editConfig = item.editConfig,
+                            exportMaxLongEdge = effectiveMaxEdge,
+                            preferRgb565 = profile.isBudgetTier
+                        ) ?: continue
+
+                        val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
+                        val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
+                        val jpegBytes = imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
+                        bitmap.recycle()
+
+                        val (pageW, pageH) = resolvePageDimensions(
+                            preset = config.pageSize,
+                            customWidthMm = config.customWidthMm,
+                            customHeightMm = config.customHeightMm,
+                            orientation = config.orientation,
+                            imgW = imgW,
+                            imgH = imgH
+                        )
+
+                        val page = PDPage(PDRectangle(pageW, pageH))
+                        document.addPage(page)
+
+                        val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
+                            JPEGFactory.createFromStream(document, input)
+                        }
+
+                        val requestedMargin = config.customMarginMm?.let {
+                            it.coerceIn(0f, 45f) * MM_TO_PT
+                        } ?: config.margin.marginPt
+                        val footerReserve = if (config.includePageNumbers) 22f else 0f
+                        val maxAllowedMargin = ((min(pageW, pageH) - footerReserve - 24f) / 2f).coerceAtLeast(0f)
+                        val margin = requestedMargin.coerceIn(0f, maxAllowedMargin)
+                        val availW = (pageW - margin * 2f).coerceAtLeast(24f)
+                        val availH = (pageH - margin * 2f - footerReserve).coerceAtLeast(24f)
+
+                        val scale = when (config.scaling) {
+                            ScalingOption.FIT_INSIDE -> min(availW / imgW, availH / imgH)
+                            ScalingOption.FILL_PAGE -> max(availW / imgW, availH / imgH)
+                        }
+                        val drawW = imgW * scale
+                        val drawH = imgH * scale
+                        val drawX = margin + (availW - drawW) / 2f
+                        val drawY = margin + footerReserve + (availH - drawH) / 2f
+
+                        PDPageContentStream(document, page).use { cs ->
+                            drawBackgroundIfNeeded(cs, config, pageW, pageH)
+                            drawImageIntoRect(
+                                cs = cs,
+                                pdImage = pdImage,
+                                clipX = margin,
+                                clipY = margin + footerReserve,
+                                clipW = availW,
+                                clipH = availH,
+                                drawX = drawX,
+                                drawY = drawY,
+                                drawW = drawW,
+                                drawH = drawH,
+                                config = config
+                            )
+                            if (config.includePageNumbers) {
+                                drawFooterLabel(cs, "${index + 1} / $totalImages", pageW, margin, config)
+                            }
+                        }
                     }
-
-                    val bitmap = imageEngine.processBitmapForExport(
-                        sourcePath = item.sourcePath,
-                        editConfig = item.editConfig,
-                        exportMaxLongEdge = effectiveMaxEdge,
-                        preferRgb565 = profile.isBudgetTier
-                    ) ?: continue
-
-                    val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
-                    val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
-                    val jpegBytes = imageEngine.compressBitmapToJpegBytes(
-                        bitmap,
-                        effectiveQuality
-                    )
-                    bitmap.recycle()
-
-                    val (pageW, pageH) = resolvePageDimensions(
+                } else {
+                    val chunks = images.chunked(perSheet)
+                    val totalSheets = chunks.size
+                    val (sheetW, sheetH) = resolveSheetDimensions(
                         preset = config.pageSize,
                         customWidthMm = config.customWidthMm,
                         customHeightMm = config.customHeightMm,
                         orientation = config.orientation,
-                        imgW = imgW,
-                        imgH = imgH
+                        cols = cols,
+                        rows = rows
                     )
-
-                    val page = PDPage(PDRectangle(pageW, pageH))
-                    document.addPage(page)
-
-                    val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
-                        JPEGFactory.createFromStream(document, input)
-                    }
-
                     val requestedMargin = config.customMarginMm?.let {
                         it.coerceIn(0f, 45f) * MM_TO_PT
                     } ?: config.margin.marginPt
                     val footerReserve = if (config.includePageNumbers) 22f else 0f
-                    val maxAllowedMargin = ((min(pageW, pageH) - footerReserve - 24f) / 2f).coerceAtLeast(0f)
+                    val maxAllowedMargin = ((min(sheetW, sheetH) - footerReserve - 36f) / 2f).coerceAtLeast(0f)
                     val margin = requestedMargin.coerceIn(0f, maxAllowedMargin)
-                    val availW = (pageW - margin * 2f).coerceAtLeast(24f)
-                    val availH = (pageH - margin * 2f - footerReserve).coerceAtLeast(24f)
+                    val availW = (sheetW - margin * 2f).coerceAtLeast(36f)
+                    val availH = (sheetH - margin * 2f - footerReserve).coerceAtLeast(36f)
 
-                    val scale = when (config.scaling) {
-                        ScalingOption.FIT_INSIDE -> min(availW / imgW, availH / imgH)
-                        ScalingOption.FILL_PAGE -> max(availW / imgW, availH / imgH)
+                    val requestedGapPt = config.cellGapMm.coerceIn(0f, 20f) * MM_TO_PT
+                    val maxGapW = if (cols > 1) (availW - 16f * cols) / (cols - 1) else 0f
+                    val maxGapH = if (rows > 1) (availH - 16f * rows) / (rows - 1) else 0f
+                    val gapW = if (cols > 1) requestedGapPt.coerceIn(0f, maxGapW.coerceAtLeast(0f)) else 0f
+                    val gapH = if (rows > 1) requestedGapPt.coerceIn(0f, maxGapH.coerceAtLeast(0f)) else 0f
+                    val cellW = ((availW - gapW * (cols - 1)) / cols).coerceAtLeast(16f)
+                    val cellH = ((availH - gapH * (rows - 1)) / rows).coerceAtLeast(16f)
+
+                    // Scale max edge per cell to avoid wasting RAM when placing 4–16 pages per sheet
+                    val gridEdgeCap = when {
+                        perSheet >= 9 -> 900
+                        perSheet >= 4 -> 1250
+                        else -> 1800
                     }
-                    val drawW = imgW * scale
-                    val drawH = imgH * scale
-                    val drawX = margin + (availW - drawW) / 2f
-                    val drawY = margin + footerReserve + (availH - drawH) / 2f
 
-                    PDPageContentStream(document, page).use { cs ->
-                        if (config.pageBackground != PageBackgroundOption.WHITE) {
-                            cs.setNonStrokingColor(
-                                config.pageBackground.r / 255f,
-                                config.pageBackground.g / 255f,
-                                config.pageBackground.b / 255f
-                            )
-                            cs.addRect(0f, 0f, pageW, pageH)
-                            cs.fill()
-                        }
+                    var processedCount = 0
+                    for ((sheetIdx, chunk) in chunks.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val page = PDPage(PDRectangle(sheetW, sheetH))
+                        document.addPage(page)
 
-                        if (config.scaling == ScalingOption.FILL_PAGE) {
-                            cs.saveGraphicsState()
-                            cs.addRect(margin, margin + footerReserve, availW, availH)
-                            cs.clip()
-                            cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
-                            cs.restoreGraphicsState()
-                        } else {
-                            cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
-                        }
+                        PDPageContentStream(document, page).use { cs ->
+                            drawBackgroundIfNeeded(cs, config, sheetW, sheetH)
 
-                        if (config.addThinBorder) {
-                            val borderX = if (config.scaling == ScalingOption.FILL_PAGE) margin else drawX
-                            val borderY = if (config.scaling == ScalingOption.FILL_PAGE) margin + footerReserve else drawY
-                            val borderW = if (config.scaling == ScalingOption.FILL_PAGE) availW else drawW
-                            val borderH = if (config.scaling == ScalingOption.FILL_PAGE) availH else drawH
-                            if (config.pageBackground == PageBackgroundOption.DARK) {
-                                cs.setStrokingColor(0.38f, 0.42f, 0.50f)
-                            } else {
-                                cs.setStrokingColor(0.76f, 0.79f, 0.84f)
+                            for ((slotIdx, item) in chunk.withIndex()) {
+                                currentCoroutineContext().ensureActive()
+                                processedCount++
+                                onProgress(processedCount, totalImages)
+
+                                val pageTier = item.editConfig.compressionTierOverride ?: config.compressionTier
+                                val effectiveMaxEdge = min(
+                                    min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx),
+                                    gridEdgeCap
+                                )
+                                val effectiveQuality = if (item.editConfig.compressionTierOverride != null) {
+                                    pageTier.jpegQuality
+                                } else {
+                                    (config.customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
+                                }
+
+                                val bitmap = imageEngine.processBitmapForExport(
+                                    sourcePath = item.sourcePath,
+                                    editConfig = item.editConfig,
+                                    exportMaxLongEdge = effectiveMaxEdge,
+                                    preferRgb565 = profile.isBudgetTier
+                                ) ?: continue
+
+                                val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
+                                val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
+                                val jpegBytes = imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
+                                bitmap.recycle()
+
+                                val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
+                                    JPEGFactory.createFromStream(document, input)
+                                }
+
+                                val (col, rowFromTop) = when (config.sheetOrder) {
+                                    com.example.domain.model.SheetOrderOption.HORIZONTAL -> (slotIdx % cols) to (slotIdx / cols)
+                                    com.example.domain.model.SheetOrderOption.VERTICAL -> (slotIdx / rows) to (slotIdx % rows)
+                                }
+                                val cellX = margin + col * (cellW + gapW)
+                                val cellY = margin + footerReserve + (rows - 1 - rowFromTop) * (cellH + gapH)
+
+                                val scale = when (config.scaling) {
+                                    ScalingOption.FIT_INSIDE -> min(cellW / imgW, cellH / imgH)
+                                    ScalingOption.FILL_PAGE -> max(cellW / imgW, cellH / imgH)
+                                }
+                                val drawW = imgW * scale
+                                val drawH = imgH * scale
+                                val drawX = cellX + (cellW - drawW) / 2f
+                                val drawY = cellY + (cellH - drawH) / 2f
+
+                                drawImageIntoRect(
+                                    cs = cs,
+                                    pdImage = pdImage,
+                                    clipX = cellX,
+                                    clipY = cellY,
+                                    clipW = cellW,
+                                    clipH = cellH,
+                                    drawX = drawX,
+                                    drawY = drawY,
+                                    drawW = drawW,
+                                    drawH = drawH,
+                                    config = config
+                                )
                             }
-                            cs.setLineWidth(0.9f)
-                            cs.addRect(borderX, borderY, borderW, borderH)
-                            cs.stroke()
-                        }
 
-                        if (config.includePageNumbers) {
-                            val label = "${index + 1} / $total"
-                            val font = PDType1Font.HELVETICA
-                            val fontSize = 9.5f
-                            val textW = font.getStringWidth(label) / 1000f * fontSize
-                            cs.beginText()
-                            cs.setFont(font, fontSize)
-                            if (config.pageBackground == PageBackgroundOption.DARK) {
-                                cs.setNonStrokingColor(0.76f, 0.80f, 0.88f)
-                            } else {
-                                cs.setNonStrokingColor(0.37f, 0.39f, 0.41f)
+                            if (config.includePageNumbers) {
+                                drawFooterLabel(cs, "Sheet ${sheetIdx + 1} / $totalSheets", sheetW, margin, config)
                             }
-                            cs.newLineAtOffset((pageW - textW) / 2f, max(10f, margin * 0.45f))
-                            cs.showText(label)
-                            cs.endText()
                         }
                     }
                 }
 
                 require(document.numberOfPages > 0) { "Failed to decode any valid image pages." }
+                actualPageCount = document.numberOfPages
 
                 val pwd = config.password?.takeIf { it.isNotEmpty() }
                 if (pwd != null) {
@@ -242,24 +325,129 @@ class PdfGeneratorEngine(
                 document.save(tempFile)
             }
 
-            val cleanBase = storageHelper.sanitizeFileName(config.fileName)
-            val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(tempFile, cleanBase)
-            val finalSize = tempFile.length()
-            val finalName = if (!savedPath.startsWith("content://")) {
-                File(savedPath).name
-            } else {
-                "$cleanBase.pdf"
-            }
-            tempFile.delete()
+                val cleanBase = storageHelper.sanitizeFileName(config.fileName)
+                val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(tempFile, cleanBase)
+                val finalSize = tempFile.length()
+                val finalName = if (!savedPath.startsWith("content://")) {
+                    File(savedPath).name
+                } else {
+                    "$cleanBase.pdf"
+                }
 
-            GeneratedPdfResult(
-                filePath = savedPath,
-                contentUri = savedUri,
-                displayName = finalName,
-                fileSizeBytes = finalSize,
-                pageCount = images.size,
-                isPasswordProtected = !config.password.isNullOrEmpty()
+                GeneratedPdfResult(
+                    filePath = savedPath,
+                    contentUri = savedUri,
+                    displayName = finalName,
+                    fileSizeBytes = finalSize,
+                    pageCount = actualPageCount,
+                    isPasswordProtected = !config.password.isNullOrEmpty()
+                )
+            } finally {
+                tempFile.delete()
+            }
+        }
+    }
+
+    private fun drawBackgroundIfNeeded(
+        cs: PDPageContentStream,
+        config: ConversionConfig,
+        pageW: Float,
+        pageH: Float
+    ) {
+        if (config.pageBackground != PageBackgroundOption.WHITE) {
+            cs.setNonStrokingColor(
+                config.pageBackground.r / 255f,
+                config.pageBackground.g / 255f,
+                config.pageBackground.b / 255f
             )
+            cs.addRect(0f, 0f, pageW, pageH)
+            cs.fill()
+        }
+    }
+
+    private fun drawImageIntoRect(
+        cs: PDPageContentStream,
+        pdImage: com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject,
+        clipX: Float,
+        clipY: Float,
+        clipW: Float,
+        clipH: Float,
+        drawX: Float,
+        drawY: Float,
+        drawW: Float,
+        drawH: Float,
+        config: ConversionConfig
+    ) {
+        if (config.scaling == ScalingOption.FILL_PAGE) {
+            cs.saveGraphicsState()
+            cs.addRect(clipX, clipY, clipW, clipH)
+            cs.clip()
+            cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
+            cs.restoreGraphicsState()
+        } else {
+            cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
+        }
+
+        if (config.addThinBorder) {
+            val borderX = if (config.scaling == ScalingOption.FILL_PAGE) clipX else drawX
+            val borderY = if (config.scaling == ScalingOption.FILL_PAGE) clipY else drawY
+            val borderW = if (config.scaling == ScalingOption.FILL_PAGE) clipW else drawW
+            val borderH = if (config.scaling == ScalingOption.FILL_PAGE) clipH else drawH
+            if (config.pageBackground == PageBackgroundOption.DARK) {
+                cs.setStrokingColor(0.38f, 0.42f, 0.50f)
+            } else {
+                cs.setStrokingColor(0.76f, 0.79f, 0.84f)
+            }
+            cs.setLineWidth(0.85f)
+            cs.addRect(borderX, borderY, borderW, borderH)
+            cs.stroke()
+        }
+    }
+
+    private fun drawFooterLabel(
+        cs: PDPageContentStream,
+        label: String,
+        pageW: Float,
+        margin: Float,
+        config: ConversionConfig
+    ) {
+        val font = PDType1Font.HELVETICA
+        val fontSize = 9.5f
+        val textW = font.getStringWidth(label) / 1000f * fontSize
+        cs.beginText()
+        cs.setFont(font, fontSize)
+        if (config.pageBackground == PageBackgroundOption.DARK) {
+            cs.setNonStrokingColor(0.76f, 0.80f, 0.88f)
+        } else {
+            cs.setNonStrokingColor(0.37f, 0.39f, 0.41f)
+        }
+        cs.newLineAtOffset((pageW - textW) / 2f, max(10f, margin * 0.45f))
+        cs.showText(label)
+        cs.endText()
+    }
+
+    private fun resolveSheetDimensions(
+        preset: PageSizePreset,
+        customWidthMm: Float,
+        customHeightMm: Float,
+        orientation: PageOrientationOption,
+        cols: Int,
+        rows: Int
+    ): Pair<Float, Float> {
+        val w = when (preset) {
+            PageSizePreset.FIT_TO_IMAGE -> PageSizePreset.A4.widthPt
+            PageSizePreset.CUSTOM -> customWidthMm.coerceIn(30f, 1000f) * MM_TO_PT
+            else -> preset.widthPt
+        }
+        val h = when (preset) {
+            PageSizePreset.FIT_TO_IMAGE -> PageSizePreset.A4.heightPt
+            PageSizePreset.CUSTOM -> customHeightMm.coerceIn(30f, 1000f) * MM_TO_PT
+            else -> preset.heightPt
+        }
+        return when (orientation) {
+            PageOrientationOption.PORTRAIT -> min(w, h) to max(w, h)
+            PageOrientationOption.LANDSCAPE -> max(w, h) to min(w, h)
+            PageOrientationOption.AUTO -> if (cols > rows) max(w, h) to min(w, h) else min(w, h) to max(w, h)
         }
     }
 

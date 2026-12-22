@@ -36,6 +36,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -49,8 +51,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +65,9 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSuccess
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,20 +83,34 @@ fun ConversionSuccessScreen(
     var doc by remember { mutableStateOf<PdfDocument?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
-    val checkScale = remember { Animatable(0.4f) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val checkScale = remember { Animatable(0.55f) }
+    val contentAlpha = remember { Animatable(0f) }
+    val contentLift = remember { Animatable(22f) }
 
     LaunchedEffect(documentId) {
         doc = container.pdfRepository.getById(documentId)
-        checkScale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-        )
+        launch {
+            checkScale.animateTo(
+                targetValue = 1f,
+                animationSpec = DeloMotion.liquidSpring(stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+        launch {
+            delay(80)
+            contentAlpha.animateTo(1f, DeloMotion.smoothTween(320))
+        }
+        launch {
+            delay(80)
+            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = Spring.StiffnessMediumLow))
+        }
     }
 
     LiquidGlassBackdrop {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -144,7 +162,10 @@ fun ConversionSuccessScreen(
                 shape = CircleShape,
                 modifier = Modifier
                     .size(84.dp)
-                    .scale(checkScale.value)
+                    .graphicsLayer {
+                        scaleX = checkScale.value
+                        scaleY = checkScale.value
+                    }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -160,11 +181,20 @@ fun ConversionSuccessScreen(
                 text = "Your PDF is Ready",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.graphicsLayer {
+                    alpha = contentAlpha.value
+                    translationY = contentLift.value * density * 0.6f
+                }
             )
 
             LiquidGlassCard(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = contentAlpha.value
+                        translationY = contentLift.value * density
+                    }
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
@@ -274,7 +304,12 @@ fun ConversionSuccessScreen(
                 showRenameDialog = false
                 scope.launch {
                     val renamed = container.pdfRepository.renameDocument(currentDoc, newName)
-                    if (renamed != null) doc = renamed
+                    if (renamed != null) {
+                        doc = renamed
+                        snackbarHostState.showSnackbar("Renamed to ${renamed.displayName}")
+                    } else {
+                        snackbarHostState.showSnackbar("Could not rename this PDF.")
+                    }
                 }
             }
         )

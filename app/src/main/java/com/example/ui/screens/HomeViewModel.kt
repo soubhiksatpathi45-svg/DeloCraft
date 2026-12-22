@@ -161,19 +161,32 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     fun favoriteSelected(docs: List<PdfDocument>) {
         val ids = _uiState.value.selectedIds
+        val targets = docs.filter { it.id in ids }
+        if (targets.isEmpty()) {
+            clearSelection()
+            return
+        }
         viewModelScope.launch {
-            docs.filter { it.id in ids }.forEach {
+            targets.forEach {
                 container.pdfRepository.setFavorite(it.id, true)
             }
             clearSelection()
-            showMessage("Added ${ids.size} PDF(s) to Favorites")
+            showMessage("Added ${targets.size} PDF(s) to Favorites")
         }
     }
 
     fun renameDocument(doc: PdfDocument, newName: String) {
+        if (newName.isBlank()) {
+            showMessage("Please enter a valid file name.")
+            return
+        }
         viewModelScope.launch {
-            container.pdfRepository.renameDocument(doc, newName)
-            showMessage("Renamed to $newName.pdf")
+            val renamed = container.pdfRepository.renameDocument(doc, newName)
+            if (renamed != null) {
+                showMessage("Renamed to ${renamed.displayName}")
+            } else {
+                showMessage("Could not rename this PDF. Check storage permissions.")
+            }
         }
     }
 

@@ -122,15 +122,21 @@ class ImageProcessingEngine(private val context: Context) {
         // 2. Apply crop rect if non-full
         val crop = editConfig.cropRect
         if (crop.left > 0.005f || crop.top > 0.005f || crop.right < 0.995f || crop.bottom < 0.995f) {
-            val l = (crop.left.coerceIn(0f, 0.98f) * current.width).roundToInt()
-            val t = (crop.top.coerceIn(0f, 0.98f) * current.height).roundToInt()
-            val r = (crop.right.coerceIn(crop.left + 0.02f, 1f) * current.width).roundToInt()
-            val b = (crop.bottom.coerceIn(crop.top + 0.02f, 1f) * current.height).roundToInt()
-            val w = (r - l).coerceAtLeast(16)
-            val h = (b - t).coerceAtLeast(16)
-            val cropped = Bitmap.createBitmap(current, l, t, min(w, current.width - l), min(h, current.height - t))
-            if (cropped !== current) current.recycle()
-            current = cropped
+            if (current.width > 1 && current.height > 1) {
+                val leftNorm = crop.left.coerceIn(0f, 0.98f)
+                val topNorm = crop.top.coerceIn(0f, 0.98f)
+                val rightNorm = crop.right.coerceIn(min(leftNorm + 0.02f, 1f), 1f)
+                val bottomNorm = crop.bottom.coerceIn(min(topNorm + 0.02f, 1f), 1f)
+                val l = (leftNorm * current.width).roundToInt().coerceIn(0, current.width - 1)
+                val t = (topNorm * current.height).roundToInt().coerceIn(0, current.height - 1)
+                val r = (rightNorm * current.width).roundToInt().coerceIn(l + 1, current.width)
+                val b = (bottomNorm * current.height).roundToInt().coerceIn(t + 1, current.height)
+                val cw = (r - l).coerceIn(1, current.width - l)
+                val ch = (b - t).coerceIn(1, current.height - t)
+                val cropped = Bitmap.createBitmap(current, l, t, cw, ch)
+                if (cropped !== current) current.recycle()
+                current = cropped
+            }
         }
 
         // 3. Apply rotation, straighten, and flip
@@ -213,21 +219,21 @@ class ImageProcessingEngine(private val context: Context) {
             }
             val crop = editConfig.cropRect
             if (crop.left > 0.005f || crop.top > 0.005f || crop.right < 0.995f || crop.bottom < 0.995f) {
-                val l = (crop.left.coerceIn(0f, 0.98f) * current.width).roundToInt()
-                val t = (crop.top.coerceIn(0f, 0.98f) * current.height).roundToInt()
-                val r = (crop.right.coerceIn(crop.left + 0.02f, 1f) * current.width).roundToInt()
-                val b = (crop.bottom.coerceIn(crop.top + 0.02f, 1f) * current.height).roundToInt()
-                val w = (r - l).coerceAtLeast(16)
-                val h = (b - t).coerceAtLeast(16)
-                val cropped = Bitmap.createBitmap(
-                    current,
-                    l,
-                    t,
-                    min(w, current.width - l),
-                    min(h, current.height - t)
-                )
-                if (cropped !== current) current.recycle()
-                current = cropped
+                if (current.width > 1 && current.height > 1) {
+                    val leftNorm = crop.left.coerceIn(0f, 0.98f)
+                    val topNorm = crop.top.coerceIn(0f, 0.98f)
+                    val rightNorm = crop.right.coerceIn(min(leftNorm + 0.02f, 1f), 1f)
+                    val bottomNorm = crop.bottom.coerceIn(min(topNorm + 0.02f, 1f), 1f)
+                    val l = (leftNorm * current.width).roundToInt().coerceIn(0, current.width - 1)
+                    val t = (topNorm * current.height).roundToInt().coerceIn(0, current.height - 1)
+                    val r = (rightNorm * current.width).roundToInt().coerceIn(l + 1, current.width)
+                    val b = (bottomNorm * current.height).roundToInt().coerceIn(t + 1, current.height)
+                    val cw = (r - l).coerceIn(1, current.width - l)
+                    val ch = (b - t).coerceIn(1, current.height - t)
+                    val cropped = Bitmap.createBitmap(current, l, t, cw, ch)
+                    if (cropped !== current) current.recycle()
+                    current = cropped
+                }
             }
         }
 
@@ -497,8 +503,10 @@ class ImageProcessingEngine(private val context: Context) {
         val heightLeft = hypot((bl.x - tl.x) * source.width, (bl.y - tl.y) * source.height)
         val heightRight = hypot((br.x - tr.x) * source.width, (br.y - tr.y) * source.height)
 
-        val outW = max(widthTop, widthBot).roundToInt().coerceIn(64, source.width * 2)
-        val outH = max(heightLeft, heightRight).roundToInt().coerceIn(64, source.height * 2)
+        val maxOutW = max(64, source.width * 2)
+        val maxOutH = max(64, source.height * 2)
+        val outW = max(widthTop, widthBot).roundToInt().coerceIn(16, maxOutW)
+        val outH = max(heightLeft, heightRight).roundToInt().coerceIn(16, maxOutH)
 
         val dstPts = floatArrayOf(
             0f, 0f,

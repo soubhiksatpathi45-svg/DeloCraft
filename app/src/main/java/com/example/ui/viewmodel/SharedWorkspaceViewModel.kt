@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -57,10 +59,14 @@ class SharedWorkspaceViewModel(
     val draftConfig: StateFlow<ConversionConfig?> = _draftConfig.asStateFlow()
 
     private var activeConversionJob: Job? = null
+    private val draftMutex = Mutex()
+    private val inFlightDraftPaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
         viewModelScope.launch {
-            val draft = container.pdfRepository.loadDraftWorkspace()
+            val draft = draftMutex.withLock {
+                container.pdfRepository.loadDraftWorkspace()
+            }
             if (draft.isNotEmpty() && _images.value.isEmpty()) {
                 _hasSavedDraft.value = true
             }
@@ -69,7 +75,9 @@ class SharedWorkspaceViewModel(
 
     fun restoreDraftWorkspace() {
         viewModelScope.launch {
-            val draft = container.pdfRepository.loadDraftWorkspace()
+            val draft = draftMutex.withLock {
+                container.pdfRepository.loadDraftWorkspace()
+            }
             _images.value = draft
             _hasSavedDraft.value = false
         }
@@ -77,8 +85,11 @@ class SharedWorkspaceViewModel(
 
     fun dismissDraft() {
         viewModelScope.launch {
-            container.pdfRepository.clearDraftWorkspace()
             _hasSavedDraft.value = false
+            draftMutex.withLock {
+                container.pdfRepository.clearDraftWorkspace()
+                pruneOrphanedDraftFiles(_images.value)
+            }
         }
     }
 
@@ -90,10 +101,15 @@ class SharedWorkspaceViewModel(
                     materializeImageUri(uri)
                 }
             }
-            _images.update { prev ->
-                val next = if (replaceExisting) added else prev + added
-                saveDraftAsync(next)
-                next
+            if (added.isEmpty()) return@launch
+            try {
+                _hasSavedDraft.value = false
+                _images.update { prev ->
+                    if (replaceExisting) added else prev + added
+                }
+                persistLatestDraft()
+            } finally {
+                added.forEach { inFlightDraftPaths.remove(it.sourcePath) }
             }
         }
     }
@@ -104,30 +120,36 @@ class SharedWorkspaceViewModel(
             val added = withContext(Dispatchers.IO) {
                 paths.mapNotNull { path ->
                     val f = File(path)
-                    if (!f.exists()) return@mapNotNull null
+                    if (!f.exists() || f.length() <= 0L) return@mapNotNull null
+                    val durableFile = ensureDurableDraftFile(f) ?: return@mapNotNull null
+                    inFlightDraftPaths.add(durableFile.absolutePath)
                     WorkspaceImage(
                         id = UUID.randomUUID().toString(),
-                        sourcePath = f.absolutePath,
+                        sourcePath = durableFile.absolutePath,
                         displayName = f.name,
-                        sizeBytes = f.length(),
-                        dateAddedMs = f.lastModified()
+                        sizeBytes = durableFile.length(),
+                        dateAddedMs = durableFile.lastModified()
                     )
                 }
             }
-            _images.update { prev ->
-                val next = if (replaceExisting) added else prev + added
-                saveDraftAsync(next)
-                next
+            if (added.isEmpty()) return@launch
+            try {
+                _hasSavedDraft.value = false
+                _images.update { prev ->
+                    if (replaceExisting) added else prev + added
+                }
+                persistLatestDraft()
+            } finally {
+                added.forEach { inFlightDraftPaths.remove(it.sourcePath) }
             }
         }
     }
 
     fun removeImage(id: String) {
         _images.update { list ->
-            val next = list.filterNot { it.id == id }
-            saveDraftAsync(next)
-            next
+            list.filterNot { it.id == id }
         }
+        persistLatestDraft()
     }
 
     fun moveImage(fromIndex: Int, toIndex: Int) {
@@ -136,30 +158,28 @@ class SharedWorkspaceViewModel(
             val mutable = list.toMutableList()
             val item = mutable.removeAt(fromIndex)
             mutable.add(toIndex, item)
-            saveDraftAsync(mutable)
             mutable
         }
+        persistLatestDraft()
     }
 
     fun rotateImage90(id: String) {
         _images.update { list ->
-            val next = list.map { img ->
+            list.map { img ->
                 if (img.id == id) {
                     val rot = (img.editConfig.rotationDegrees + 90) % 360
                     img.copy(editConfig = img.editConfig.copy(rotationDegrees = rot))
                 } else img
             }
-            saveDraftAsync(next)
-            next
         }
+        persistLatestDraft()
     }
 
     fun updateImageEdit(id: String, editConfig: ImageEditConfig) {
         _images.update { list ->
-            val next = list.map { if (it.id == id) it.copy(editConfig = editConfig) else it }
-            saveDraftAsync(next)
-            next
+            list.map { if (it.id == id) it.copy(editConfig = editConfig) else it }
         }
+        persistLatestDraft()
     }
 
     fun applyFilterToAll(
@@ -169,7 +189,7 @@ class SharedWorkspaceViewModel(
         saturation: Float = 1f
     ) {
         _images.update { list ->
-            val next = list.map { img ->
+            list.map { img ->
                 img.copy(
                     editConfig = img.editConfig.copy(
                         filter = filter,
@@ -179,9 +199,8 @@ class SharedWorkspaceViewModel(
                     )
                 )
             }
-            saveDraftAsync(next)
-            next
         }
+        persistLatestDraft()
     }
 
     fun applyCompressionToAll(
@@ -190,7 +209,7 @@ class SharedWorkspaceViewModel(
         targetDpi: com.example.domain.model.TargetDpiOption
     ) {
         _images.update { list ->
-            val next = list.map { img ->
+            list.map { img ->
                 img.copy(
                     editConfig = img.editConfig.copy(
                         compressionTierOverride = tier,
@@ -199,9 +218,8 @@ class SharedWorkspaceViewModel(
                     )
                 )
             }
-            saveDraftAsync(next)
-            next
         }
+        persistLatestDraft()
     }
 
     fun sortImages(sortOption: SortOption) {
@@ -211,21 +229,28 @@ class SharedWorkspaceViewModel(
                 SortField.MODIFIED_DATE, SortField.CREATED_DATE -> compareBy { it.dateAddedMs }
                 SortField.FILE_SIZE -> compareBy { it.sizeBytes }
             }
-            val sorted = if (sortOption.direction == SortDirection.ASCENDING) {
+            if (sortOption.direction == SortDirection.ASCENDING) {
                 list.sortedWith(comparator)
             } else {
                 list.sortedWith(comparator.reversed())
             }
-            saveDraftAsync(sorted)
-            sorted
         }
+        persistLatestDraft()
     }
 
     fun clearWorkspace() {
+        activeConversionJob?.cancel()
+        activeConversionJob = null
+        _conversionState.value = ConversionProgressState(isConverting = false)
         _images.value = emptyList()
         _draftConfig.value = null
+        _estimatedSizeBytes.value = 0L
+        _hasSavedDraft.value = false
         viewModelScope.launch {
-            container.pdfRepository.clearDraftWorkspace()
+            draftMutex.withLock {
+                container.pdfRepository.clearDraftWorkspace()
+                pruneOrphanedDraftFiles(emptyList())
+            }
         }
     }
 
@@ -235,6 +260,10 @@ class SharedWorkspaceViewModel(
 
     fun refreshSizeEstimate(tier: CompressionTier, customQuality: Int? = null) {
         val current = _images.value
+        if (current.isEmpty()) {
+            _estimatedSizeBytes.value = 0L
+            return
+        }
         viewModelScope.launch {
             _estimatedSizeBytes.value = container.pdfGeneratorEngine.estimateOutputSizeBytes(
                 images = current,
@@ -290,6 +319,7 @@ class SharedWorkspaceViewModel(
                 clearWorkspace()
                 onSuccess(savedDoc)
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 _conversionState.value = ConversionProgressState(
                     isConverting = false,
                     errorMessage = err.message ?: "Conversion failed."
@@ -310,9 +340,50 @@ class SharedWorkspaceViewModel(
 
     suspend fun getDefaultPreferences() = container.preferencesRepository.preferences.first()
 
-    private fun saveDraftAsync(list: List<WorkspaceImage>) {
+    private fun persistLatestDraft() {
         viewModelScope.launch {
-            container.pdfRepository.saveDraftWorkspace(list)
+            draftMutex.withLock {
+                val snapshot = _images.value
+                container.pdfRepository.saveDraftWorkspace(snapshot)
+                pruneOrphanedDraftFiles(snapshot)
+            }
+        }
+    }
+
+    private fun ensureDurableDraftFile(source: File): File? {
+        val draftsDir = container.storageHelper.workspaceDraftsDir
+        if (source.parentFile == draftsDir) return source
+        // Copy temp camera/crop files into durable workspaceDraftsDir so cache pruning won't wipe drafts
+        val ext = source.extension.ifBlank { "jpg" }
+        val dest = File(draftsDir, "ws_${UUID.randomUUID()}.$ext")
+        inFlightDraftPaths.add(dest.absolutePath)
+        val copied = runCatching {
+            source.inputStream().use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+            dest.exists() && dest.length() > 0L
+        }.getOrDefault(false)
+        if (!copied) {
+            inFlightDraftPaths.remove(dest.absolutePath)
+            dest.delete()
+            return if (source.exists()) source else null
+        }
+        if (source.parentFile == container.storageHelper.tempDir) {
+            source.delete()
+        }
+        return dest
+    }
+
+    private fun pruneOrphanedDraftFiles(activeImages: List<WorkspaceImage>) {
+        val draftsDir = container.storageHelper.workspaceDraftsDir
+        val activePaths = activeImages.map { it.sourcePath }.toSet()
+        draftsDir.listFiles()?.forEach { file ->
+            if (file.isFile &&
+                file.absolutePath !in activePaths &&
+                file.absolutePath !in inFlightDraftPaths
+            ) {
+                file.delete()
+            }
         }
     }
 
@@ -329,7 +400,8 @@ class SharedWorkspaceViewModel(
                 }
             }
         }
-        val dest = File(container.storageHelper.tempDir, "imp_${UUID.randomUUID()}.img")
+        val dest = File(container.storageHelper.workspaceDraftsDir, "imp_${UUID.randomUUID()}.img")
+        inFlightDraftPaths.add(dest.absolutePath)
         val copied = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
@@ -338,6 +410,7 @@ class SharedWorkspaceViewModel(
         }.getOrDefault(false)
 
         if (!copied) {
+            inFlightDraftPaths.remove(dest.absolutePath)
             dest.delete()
             return null
         }

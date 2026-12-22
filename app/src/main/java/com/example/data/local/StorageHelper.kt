@@ -21,11 +21,17 @@ class StorageHelper(private val context: Context) {
     val tempDir: File
         get() = File(context.cacheDir, "delocraft_temp").apply { mkdirs() }
 
+    val workspaceDraftsDir: File
+        get() = File(context.filesDir, "workspace_drafts").apply { mkdirs() }
+
     val signaturesDir: File
         get() = File(context.filesDir, "signatures").apply { mkdirs() }
 
     val internalCreatedDir: File
         get() = File(context.filesDir, "DeloCraft").apply { mkdirs() }
+
+    fun isTempMaterializedFile(file: File): Boolean =
+        file.parentFile == tempDir && file.name.startsWith("mat_")
 
     /**
      * Best-effort public Documents/DeloCraft folder for direct access and display.
@@ -44,11 +50,19 @@ class StorageHelper(private val context: Context) {
     }
 
     fun sanitizeFileName(raw: String): String {
-        val withoutExt = raw.trim().removeSuffix(".pdf").removeSuffix(".PDF")
+        val trimmed = raw.trim()
+        val withoutExt = if (trimmed.endsWith(".pdf", ignoreCase = true)) {
+            trimmed.dropLast(4)
+        } else {
+            trimmed
+        }
         val cleaned = withoutExt
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
             .replace(Regex("\\s+"), " ")
             .trim()
+            .trimEnd('.', ' ')
+            .take(110)
+            .trimEnd('.', ' ')
         return cleaned.ifBlank { defaultPdfFileName() }
     }
 
@@ -61,7 +75,7 @@ class StorageHelper(private val context: Context) {
         val base = sanitizeFileName(desiredBaseName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val publicDir = getPublicDocumentsDeloCraftDir()
-            val uniqueName = resolveUniquePdfNameMediaStore(base, publicDir)
+            val uniqueName = resolveUniqueNameMediaStore(base, "pdf", publicDir)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
@@ -76,7 +90,9 @@ class StorageHelper(private val context: Context) {
             val insertedUri = runCatching { resolver.insert(collection, values) }.getOrNull()
             if (insertedUri != null) {
                 val copied = runCatching {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
+                    val outStream = resolver.openOutputStream(insertedUri)
+                        ?: error("Unable to open MediaStore output stream")
+                    outStream.use { out ->
                         FileInputStream(tempPdfFile).use { input ->
                             input.copyTo(out)
                         }
@@ -92,7 +108,6 @@ class StorageHelper(private val context: Context) {
                     val path = if (expectedPublicFile.exists() && expectedPublicFile.canRead()) {
                         expectedPublicFile.absolutePath
                     } else {
-                        // Also keep an internal fast-access mirror or use contentUri as key
                         insertedUri.toString()
                     }
                     return path to insertedUri.toString()
@@ -127,8 +142,9 @@ class StorageHelper(private val context: Context) {
     ): Pair<String, String?> {
         val base = sanitizeFileName(desiredBaseName)
         val ext = extension.trimStart('.').lowercase()
-        val fileName = "$base.$ext"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val publicDir = getPublicDocumentsDeloCraftDir()
+            val fileName = resolveUniqueNameMediaStore(base, ext, publicDir)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
@@ -143,7 +159,9 @@ class StorageHelper(private val context: Context) {
             val insertedUri = runCatching { resolver.insert(collection, values) }.getOrNull()
             if (insertedUri != null) {
                 val copied = runCatching {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
+                    val outStream = resolver.openOutputStream(insertedUri)
+                        ?: error("Unable to open MediaStore output stream")
+                    outStream.use { out ->
                         FileInputStream(tempFile).use { input -> input.copyTo(out) }
                     }
                     values.clear()
@@ -152,7 +170,7 @@ class StorageHelper(private val context: Context) {
                     true
                 }.getOrDefault(false)
                 if (copied) {
-                    val expected = File(getPublicDocumentsDeloCraftDir(), fileName)
+                    val expected = File(publicDir, fileName)
                     val path = if (expected.exists() && expected.canRead()) {
                         expected.absolutePath
                     } else {
@@ -164,6 +182,7 @@ class StorageHelper(private val context: Context) {
                 }
             }
         }
+        val fileName = "$base.$ext"
         val targetDir = try {
             val pub = getPublicDocumentsDeloCraftDir()
             if ((pub.exists() || pub.mkdirs()) && pub.canWrite()) pub else internalCreatedDir
@@ -183,12 +202,12 @@ class StorageHelper(private val context: Context) {
         return dest.absolutePath to getShareableUri(dest)?.toString()
     }
 
-    private fun resolveUniquePdfNameMediaStore(baseName: String, publicDir: File): String {
+    private fun resolveUniqueNameMediaStore(baseName: String, ext: String, publicDir: File): String {
         var index = 0
         while (true) {
-            val candidate = if (index == 0) "$baseName.pdf" else "$baseName ($index).pdf"
+            val candidate = if (index == 0) "$baseName.$ext" else "$baseName ($index).$ext"
             val existsInPublic = runCatching { File(publicDir, candidate).exists() }.getOrDefault(false)
-            val existsInMediaStore = checkMediaStorePdfExists(candidate)
+            val existsInMediaStore = checkMediaStoreFileExists(candidate)
             if (!existsInPublic && !existsInMediaStore) {
                 return candidate
             }
@@ -196,13 +215,17 @@ class StorageHelper(private val context: Context) {
         }
     }
 
-    private fun checkMediaStorePdfExists(displayName: String): Boolean {
+    private fun checkMediaStoreFileExists(displayName: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val projection = arrayOf(MediaStore.MediaColumns._ID)
         val selection =
-            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(displayName, "%Documents/DeloCraft%")
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?)"
+        val args = arrayOf(
+            displayName,
+            "${Environment.DIRECTORY_DOCUMENTS}/DeloCraft/",
+            "${Environment.DIRECTORY_DOCUMENTS}/DeloCraft"
+        )
         return runCatching {
             context.contentResolver.query(collection, projection, selection, args, null)?.use { c ->
                 c.count > 0
@@ -256,6 +279,8 @@ class StorageHelper(private val context: Context) {
                 out.delete()
                 null
             }
+        }.onFailure {
+            out.delete()
         }.getOrNull()
     }
 
@@ -264,29 +289,105 @@ class StorageHelper(private val context: Context) {
         contentUri: String?,
         sourceTempFile: File
     ): Boolean {
+        if (!sourceTempFile.exists() || sourceTempFile.length() <= 0L) return false
+
         val directFile = if (!filePath.startsWith("content://")) File(filePath) else null
         if (directFile != null && directFile.exists() && directFile.canWrite()) {
-            val ok = runCatching {
-                FileInputStream(sourceTempFile).use { input ->
-                    FileOutputStream(directFile, false).use { out ->
-                        input.copyTo(out)
+            val parent = directFile.parentFile
+            if (parent != null && parent.canWrite()) {
+                val staged = File(parent, ".${directFile.name}.delocraft.tmp")
+                val backup = File(parent, ".${directFile.name}.delocraft.bak")
+                val ok = runCatching {
+                    FileInputStream(sourceTempFile).use { input ->
+                        FileOutputStream(staged, false).use { out ->
+                            input.copyTo(out)
+                            out.flush()
+                            runCatching { out.fd.sync() }
+                        }
                     }
-                }
-                true
-            }.getOrDefault(false)
-            if (ok) return true
+                    if (!staged.exists() || staged.length() <= 0L) {
+                        error("Staged overwrite file is empty.")
+                    }
+                    if (backup.exists()) backup.delete()
+                    val backedUp = directFile.renameTo(backup)
+                    if (!backedUp) {
+                        // Fallback: copy original into backup before direct replace
+                        FileInputStream(directFile).use { input ->
+                            FileOutputStream(backup, false).use { out ->
+                                input.copyTo(out)
+                                out.flush()
+                            }
+                        }
+                    }
+                    val replaced = staged.renameTo(directFile)
+                    if (!replaced) {
+                        // Copy staged bytes cleanly into original; restore backup if write fails
+                        try {
+                            FileInputStream(staged).use { input ->
+                                FileOutputStream(directFile, false).use { out ->
+                                    input.copyTo(out)
+                                    out.flush()
+                                    runCatching { out.fd.sync() }
+                                }
+                            }
+                        } catch (writeErr: Throwable) {
+                            if (backup.exists()) {
+                                runCatching {
+                                    FileInputStream(backup).use { input ->
+                                        FileOutputStream(directFile, false).use { out ->
+                                            input.copyTo(out)
+                                            out.flush()
+                                        }
+                                    }
+                                }
+                            }
+                            throw writeErr
+                        }
+                    }
+                    true
+                }.onFailure {
+                    if (!directFile.exists() && backup.exists()) {
+                        runCatching { backup.renameTo(directFile) }
+                    }
+                }.getOrDefault(false)
+                staged.delete()
+                backup.delete()
+                if (ok) return true
+            }
         }
+
         val uri = contentUri?.let { Uri.parse(it) }
             ?: if (filePath.startsWith("content://")) Uri.parse(filePath) else null
         if (uri != null) {
-            return runCatching {
+            val backupFile = createTempFile("bak_uri_", ".pdf")
+            val hasBackup = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(backupFile).use { out -> input.copyTo(out) }
+                } != null && backupFile.length() > 0L
+            }.getOrDefault(false)
+
+            val ok = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     FileInputStream(sourceTempFile).use { input ->
                         input.copyTo(out)
+                        out.flush()
                     }
-                } ?: return false
+                } ?: error("Unable to open destination stream.")
                 true
+            }.onFailure {
+                if (hasBackup && backupFile.exists() && backupFile.length() > 0L) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                            FileInputStream(backupFile).use { input ->
+                                input.copyTo(out)
+                                out.flush()
+                            }
+                        }
+                    }
+                }
             }.getOrDefault(false)
+            backupFile.delete()
+            return ok
         }
         return false
     }

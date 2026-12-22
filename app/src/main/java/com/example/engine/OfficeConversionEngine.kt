@@ -54,79 +54,80 @@ class OfficeConversionEngine(
         sourceUriOrPath: String,
         outputBaseName: String
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val localFile = storageHelper.materializeToTempFile(sourceUriOrPath, ".docx")
                 ?: error("Unable to open selected document.")
-            val paragraphs = extractDocxParagraphs(localFile)
-                .ifEmpty { listOf(DocParagraph("(Document contains no extractable text)")) }
-
             val outTemp = storageHelper.createTempFile("docx_pdf_", ".pdf")
-            var pageCount = 0
+            try {
+                val paragraphs = extractDocxParagraphs(localFile)
+                    .ifEmpty { listOf(DocParagraph("(Document contains no extractable text)")) }
 
-            PDDocument(memSetting()).use { document ->
-                val pageW = PDRectangle.A4.width
-                val pageH = PDRectangle.A4.height
-                val margin = 52f
-                val maxWidth = pageW - margin * 2f
+                var pageCount = 0
 
-                var page = PDPage(PDRectangle.A4)
-                document.addPage(page)
-                pageCount = 1
-                var cs = PDPageContentStream(document, page)
-                var cursorY = pageH - margin
+                PDDocument(memSetting()).use { document ->
+                    val pageW = PDRectangle.A4.width
+                    val pageH = PDRectangle.A4.height
+                    val margin = 52f
+                    val maxWidth = pageW - margin * 2f
 
-                for (para in paragraphs) {
-                    val isHeading = para.isHeading
-                    val font = if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
-                    val fontSize = if (isHeading) 15f else 11.5f
-                    val lineHeight = fontSize * 1.4f
-                    val lines = wrapText(sanitizeWinAnsi(para.text), font, fontSize, maxWidth)
+                    var page = PDPage(PDRectangle.A4)
+                    document.addPage(page)
+                    pageCount = 1
+                    var cs = PDPageContentStream(document, page)
+                    var cursorY = pageH - margin
 
-                    if (lines.isEmpty()) {
-                        cursorY -= lineHeight * 0.6f
-                        continue
-                    }
+                    for (para in paragraphs) {
+                        val isHeading = para.isHeading
+                        val font = if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+                        val fontSize = if (isHeading) 15f else 11.5f
+                        val lineHeight = fontSize * 1.4f
+                        val lines = wrapText(sanitizeWinAnsi(para.text), font, fontSize, maxWidth)
 
-                    for (line in lines) {
-                        if (cursorY < margin + lineHeight) {
-                            cs.close()
-                            page = PDPage(PDRectangle.A4)
-                            document.addPage(page)
-                            pageCount++
-                            cs = PDPageContentStream(document, page)
-                            cursorY = pageH - margin
+                        if (lines.isEmpty()) {
+                            cursorY -= lineHeight * 0.6f
+                            continue
                         }
-                        cs.beginText()
-                        cs.setFont(font, fontSize)
-                        cs.setNonStrokingColor(26, 28, 30)
-                        cs.newLineAtOffset(margin, cursorY)
-                        cs.showText(line)
-                        cs.endText()
-                        cursorY -= lineHeight
+
+                        for (line in lines) {
+                            if (cursorY < margin + lineHeight) {
+                                cs.close()
+                                page = PDPage(PDRectangle.A4)
+                                document.addPage(page)
+                                pageCount++
+                                cs = PDPageContentStream(document, page)
+                                cursorY = pageH - margin
+                            }
+                            cs.beginText()
+                            cs.setFont(font, fontSize)
+                            cs.setNonStrokingColor(26, 28, 30)
+                            cs.newLineAtOffset(margin, cursorY)
+                            cs.showText(line)
+                            cs.endText()
+                            cursorY -= lineHeight
+                        }
+                        cursorY -= 6f
                     }
-                    cursorY -= 6f
+
+                    cs.close()
+                    document.save(outTemp)
                 }
 
-                cs.close()
-                document.save(outTemp)
-            }
+                val cleanBase = storageHelper.sanitizeFileName(outputBaseName)
+                val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, cleanBase)
+                val size = outTemp.length()
 
-            if (localFile.name.startsWith("mat_") && localFile.parentFile == storageHelper.tempDir) {
-                localFile.delete()
+                GeneratedPdfResult(
+                    filePath = savedPath,
+                    contentUri = savedUri,
+                    displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$cleanBase.pdf",
+                    fileSizeBytes = size,
+                    pageCount = pageCount,
+                    isPasswordProtected = false
+                )
+            } finally {
+                if (storageHelper.isTempMaterializedFile(localFile)) localFile.delete()
+                outTemp.delete()
             }
-            val cleanBase = storageHelper.sanitizeFileName(outputBaseName)
-            val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, cleanBase)
-            val size = outTemp.length()
-            outTemp.delete()
-
-            GeneratedPdfResult(
-                filePath = savedPath,
-                contentUri = savedUri,
-                displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$cleanBase.pdf",
-                fileSizeBytes = size,
-                pageCount = pageCount,
-                isPasswordProtected = false
-            )
         }
     }
 
@@ -134,73 +135,74 @@ class OfficeConversionEngine(
         sourceUriOrPath: String,
         outputBaseName: String
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val localFile = storageHelper.materializeToTempFile(sourceUriOrPath, ".pptx")
                 ?: error("Unable to open selected presentation.")
-            val slides = extractPptxSlides(localFile)
-            require(slides.isNotEmpty()) { "No readable slides found in this .pptx file." }
-
             val outTemp = storageHelper.createTempFile("ppt_pdf_", ".pdf")
-            val slideW = 960f
-            val slideH = 540f
+            try {
+                val slides = extractPptxSlides(localFile)
+                require(slides.isNotEmpty()) { "No readable slides found in this .pptx file." }
 
-            PDDocument(memSetting()).use { document ->
-                for ((idx, slideLines) in slides.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    val page = PDPage(PDRectangle(slideW, slideH))
-                    document.addPage(page)
-                    PDPageContentStream(document, page).use { cs ->
-                        // Subtle top accent bar
-                        cs.setNonStrokingColor(30, 36, 43)
-                        cs.addRect(0f, slideH - 46f, slideW, 46f)
-                        cs.fill()
+                val slideW = 960f
+                val slideH = 540f
 
-                        cs.beginText()
-                        cs.setFont(PDType1Font.HELVETICA_BOLD, 13f)
-                        cs.setNonStrokingColor(255, 255, 255)
-                        cs.newLineAtOffset(36f, slideH - 29f)
-                        cs.showText("Slide ${idx + 1} / ${slides.size}")
-                        cs.endText()
+                PDDocument(memSetting()).use { document ->
+                    for ((idx, slideLines) in slides.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val page = PDPage(PDRectangle(slideW, slideH))
+                        document.addPage(page)
+                        PDPageContentStream(document, page).use { cs ->
+                            // Subtle top accent bar
+                            cs.setNonStrokingColor(30, 36, 43)
+                            cs.addRect(0f, slideH - 46f, slideW, 46f)
+                            cs.fill()
 
-                        var cursorY = slideH - 90f
-                        val contentLines = slideLines.ifEmpty { listOf("(Slide ${idx + 1})") }
-                        for ((lineIdx, raw) in contentLines.withIndex()) {
-                            val font = if (lineIdx == 0) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
-                            val size = if (lineIdx == 0) 22f else 15f
-                            val wrapped = wrapText(sanitizeWinAnsi(raw), font, size, slideW - 80f)
-                            for (wLine in wrapped) {
-                                if (cursorY < 36f) break
-                                cs.beginText()
-                                cs.setFont(font, size)
-                                cs.setNonStrokingColor(26, 28, 30)
-                                cs.newLineAtOffset(40f, cursorY)
-                                cs.showText(wLine)
-                                cs.endText()
-                                cursorY -= size * 1.45f
+                            cs.beginText()
+                            cs.setFont(PDType1Font.HELVETICA_BOLD, 13f)
+                            cs.setNonStrokingColor(255, 255, 255)
+                            cs.newLineAtOffset(36f, slideH - 29f)
+                            cs.showText("Slide ${idx + 1} / ${slides.size}")
+                            cs.endText()
+
+                            var cursorY = slideH - 90f
+                            val contentLines = slideLines.ifEmpty { listOf("(Slide ${idx + 1})") }
+                            for ((lineIdx, raw) in contentLines.withIndex()) {
+                                val font = if (lineIdx == 0) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+                                val size = if (lineIdx == 0) 22f else 15f
+                                val wrapped = wrapText(sanitizeWinAnsi(raw), font, size, slideW - 80f)
+                                for (wLine in wrapped) {
+                                    if (cursorY < 36f) break
+                                    cs.beginText()
+                                    cs.setFont(font, size)
+                                    cs.setNonStrokingColor(26, 28, 30)
+                                    cs.newLineAtOffset(40f, cursorY)
+                                    cs.showText(wLine)
+                                    cs.endText()
+                                    cursorY -= size * 1.45f
+                                }
+                                cursorY -= 8f
                             }
-                            cursorY -= 8f
                         }
                     }
+                    document.save(outTemp)
                 }
-                document.save(outTemp)
-            }
 
-            if (localFile.name.startsWith("mat_") && localFile.parentFile == storageHelper.tempDir) {
-                localFile.delete()
-            }
-            val cleanBase = storageHelper.sanitizeFileName(outputBaseName)
-            val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, cleanBase)
-            val size = outTemp.length()
-            outTemp.delete()
+                val cleanBase = storageHelper.sanitizeFileName(outputBaseName)
+                val (savedPath, savedUri) = storageHelper.saveGeneratedPdf(outTemp, cleanBase)
+                val size = outTemp.length()
 
-            GeneratedPdfResult(
-                filePath = savedPath,
-                contentUri = savedUri,
-                displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$cleanBase.pdf",
-                fileSizeBytes = size,
-                pageCount = slides.size,
-                isPasswordProtected = false
-            )
+                GeneratedPdfResult(
+                    filePath = savedPath,
+                    contentUri = savedUri,
+                    displayName = if (!savedPath.startsWith("content://")) File(savedPath).name else "$cleanBase.pdf",
+                    fileSizeBytes = size,
+                    pageCount = slides.size,
+                    isPasswordProtected = false
+                )
+            } finally {
+                if (storageHelper.isTempMaterializedFile(localFile)) localFile.delete()
+                outTemp.delete()
+            }
         }
     }
 
@@ -208,43 +210,44 @@ class OfficeConversionEngine(
         doc: PdfDocument,
         password: String? = null
     ): Result<OfficeExportResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val src = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
-            val pagesText = mutableListOf<List<String>>()
-
-            PDDocument.load(src, password ?: "", memSetting()).use { pd ->
-                val stripper = PDFTextStripper()
-                for (p in 1..pd.numberOfPages) {
-                    currentCoroutineContext().ensureActive()
-                    stripper.startPage = p
-                    stripper.endPage = p
-                    val raw = stripper.getText(pd).orEmpty()
-                    val lines = raw.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
-                    pagesText.add(lines)
-                }
-            }
-            if (src.name.startsWith("mat_") && src.parentFile == storageHelper.tempDir) {
-                src.delete()
-            }
-
             val tempDocx = storageHelper.createTempFile("pdf2word_", ".docx")
-            writeDocxZip(tempDocx, pagesText)
+            try {
+                val pagesText = mutableListOf<List<String>>()
 
-            val base = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf"))
-            val mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            val (path, uri) = storageHelper.saveGeneratedDocument(tempDocx, base, "docx", mime)
-            val size = tempDocx.length()
-            tempDocx.delete()
+                PDDocument.load(src, password ?: "", memSetting()).use { pd ->
+                    val stripper = PDFTextStripper()
+                    for (p in 1..pd.numberOfPages) {
+                        currentCoroutineContext().ensureActive()
+                        stripper.startPage = p
+                        stripper.endPage = p
+                        val raw = stripper.getText(pd).orEmpty()
+                        val lines = raw.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
+                        pagesText.add(lines)
+                    }
+                }
 
-            OfficeExportResult(
-                filePath = path,
-                contentUri = uri,
-                displayName = "$base.docx",
-                fileSizeBytes = size,
-                pageOrSlideCount = pagesText.size,
-                mimeType = mime
-            )
+                writeDocxZip(tempDocx, pagesText)
+
+                val base = storageHelper.sanitizeFileName(doc.displayName)
+                val mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                val (path, uri) = storageHelper.saveGeneratedDocument(tempDocx, base, "docx", mime)
+                val size = tempDocx.length()
+
+                OfficeExportResult(
+                    filePath = path,
+                    contentUri = uri,
+                    displayName = "$base.docx",
+                    fileSizeBytes = size,
+                    pageOrSlideCount = pagesText.size,
+                    mimeType = mime
+                )
+            } finally {
+                if (storageHelper.isTempMaterializedFile(src)) src.delete()
+                tempDocx.delete()
+            }
         }
     }
 
@@ -252,83 +255,100 @@ class OfficeConversionEngine(
         doc: PdfDocument,
         password: String? = null
     ): Result<OfficeExportResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val unlocked = pdfEditorEngine.verifyPasswordAndMaterializeUnlocked(doc, password).getOrThrow()
-            val slideImages = mutableListOf<ByteArray>()
-
-            val profile = performanceProfileProvider()
-            val slideMaxW = if (profile.isBudgetTier) 1200 else 1600
-            val slideMaxH = if (profile.isBudgetTier) 1350 else 1800
+            val tempPptx = storageHelper.createTempFile("pdf2ppt_", ".pptx")
             try {
-                ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        for (i in 0 until renderer.pageCount) {
-                            currentCoroutineContext().ensureActive()
-                            renderer.openPage(i).use { page ->
-                                val w = (page.width * 1.5f).roundToInt().coerceIn(640, slideMaxW)
-                                val h = (page.height * 1.5f).roundToInt().coerceIn(480, slideMaxH)
-                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(Color.WHITE)
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, if (profile.isBudgetTier) 78 else 85))
-                                bmp.recycle()
+                val slideImages = mutableListOf<ByteArray>()
+
+                val profile = performanceProfileProvider()
+                val slideMaxW = if (profile.isBudgetTier) 1200 else 1600
+                val slideMaxH = if (profile.isBudgetTier) 1350 else 1800
+                try {
+                    ParcelFileDescriptor.open(unlocked, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            for (i in 0 until renderer.pageCount) {
+                                currentCoroutineContext().ensureActive()
+                                renderer.openPage(i).use { page ->
+                                    val w = (page.width * 1.5f).roundToInt().coerceIn(640, slideMaxW)
+                                    val h = (page.height * 1.5f).roundToInt().coerceIn(480, slideMaxH)
+                                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                    bmp.eraseColor(Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, if (profile.isBudgetTier) 78 else 85))
+                                    bmp.recycle()
+                                }
                             }
                         }
                     }
+                } catch (_: Throwable) {
+                    slideImages.clear()
                 }
-            } catch (_: Throwable) {
-                slideImages.clear()
-            }
 
-            if (slideImages.isEmpty()) {
-                PDDocument.load(unlocked, memSetting()).use { pd ->
-                    val stripper = PDFTextStripper()
-                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.DKGRAY
-                        textSize = 28f
-                    }
-                    for (p in 1..pd.numberOfPages) {
-                        stripper.startPage = p
-                        stripper.endPage = p
-                        val lines = stripper.getText(pd).orEmpty().lines().filter { it.isNotBlank() }.take(18)
-                        val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
-                        val canvas = android.graphics.Canvas(bmp)
-                        canvas.drawColor(Color.WHITE)
-                        var y = 80f
-                        for (line in lines.ifEmpty { listOf("Page $p") }) {
-                            canvas.drawText(line.take(72), 60f, y, paint)
-                            y += 34f
+                if (slideImages.isEmpty()) {
+                    PDDocument.load(unlocked, memSetting()).use { pd ->
+                        val stripper = PDFTextStripper()
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.DKGRAY
+                            textSize = 28f
                         }
-                        slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, 85))
-                        bmp.recycle()
+                        for (p in 1..pd.numberOfPages) {
+                            stripper.startPage = p
+                            stripper.endPage = p
+                            val lines = stripper.getText(pd).orEmpty().lines().filter { it.isNotBlank() }.take(18)
+                            val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+                            val canvas = android.graphics.Canvas(bmp)
+                            canvas.drawColor(Color.WHITE)
+                            var y = 80f
+                            for (line in lines.ifEmpty { listOf("Page $p") }) {
+                                canvas.drawText(line.take(72), 60f, y, paint)
+                                y += 34f
+                            }
+                            slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, 85))
+                            bmp.recycle()
+                        }
                     }
                 }
+
+                require(slideImages.isNotEmpty()) { "PDF contains no renderable pages." }
+
+                writePptxZip(tempPptx, slideImages)
+
+                val base = storageHelper.sanitizeFileName(doc.displayName)
+                val mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                val (path, uri) = storageHelper.saveGeneratedDocument(tempPptx, base, "pptx", mime)
+                val size = tempPptx.length()
+
+                OfficeExportResult(
+                    filePath = path,
+                    contentUri = uri,
+                    displayName = "$base.pptx",
+                    fileSizeBytes = size,
+                    pageOrSlideCount = slideImages.size,
+                    mimeType = mime
+                )
+            } finally {
+                unlocked.delete()
+                tempPptx.delete()
             }
-
-            unlocked.delete()
-            require(slideImages.isNotEmpty()) { "PDF contains no renderable pages." }
-
-            val tempPptx = storageHelper.createTempFile("pdf2ppt_", ".pptx")
-            writePptxZip(tempPptx, slideImages)
-
-            val base = storageHelper.sanitizeFileName(doc.displayName.removeSuffix(".pdf"))
-            val mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            val (path, uri) = storageHelper.saveGeneratedDocument(tempPptx, base, "pptx", mime)
-            val size = tempPptx.length()
-            tempPptx.delete()
-
-            OfficeExportResult(
-                filePath = path,
-                contentUri = uri,
-                displayName = "$base.pptx",
-                fileSizeBytes = size,
-                pageOrSlideCount = slideImages.size,
-                mimeType = mime
-            )
         }
     }
 
     private data class DocParagraph(val text: String, val isHeading: Boolean = false)
+
+    private fun readZipEntryBounded(zis: ZipInputStream, maxBytes: Int = 16 * 1024 * 1024): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = zis.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) error("Document XML exceeds safe memory limit.")
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
 
     private fun extractDocxParagraphs(file: File): List<DocParagraph> {
         var documentXml: ByteArray? = null
@@ -337,16 +357,15 @@ class OfficeConversionEngine(
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (entry.name == "word/document.xml") {
-                        documentXml = zis.readBytes()
+                        documentXml = readZipEntryBounded(zis)
                         break
                     }
                     entry = zis.nextEntry
                 }
             }
         }
-        val xmlBytes = documentXml ?: return file.readText()
-            .lines()
-            .map { DocParagraph(it) }
+        val xmlBytes = documentXml
+            ?: error("Selected file is not a valid Word (.docx) document.")
 
         val result = mutableListOf<DocParagraph>()
         val parser = Xml.newPullParser().apply {
@@ -416,7 +435,7 @@ class OfficeConversionEngine(
                 val match = slideRegex.matchEntire(entry.name)
                 if (match != null) {
                     val num = match.groupValues[1].toIntOrNull() ?: 0
-                    slideXmlMap[num] = zis.readBytes()
+                    slideXmlMap[num] = readZipEntryBounded(zis)
                 }
                 entry = zis.nextEntry
             }

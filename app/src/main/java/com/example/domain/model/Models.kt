@@ -95,6 +95,51 @@ enum class ScalingOption(val label: String) {
     FILL_PAGE("Fill Page")
 }
 
+enum class PagesPerSheetPreset(
+    val label: String,
+    val cols: Int,
+    val rows: Int
+) {
+    ONE("1 / sheet", 1, 1),
+    TWO("2 / sheet", 2, 1),
+    FOUR("4 / sheet", 2, 2),
+    SIX("6 / sheet", 2, 3),
+    NINE("9 / sheet", 3, 3),
+    SIXTEEN("16 / sheet", 4, 4),
+    CUSTOM("Custom", 2, 2);
+
+    val count: Int get() = cols * rows
+}
+
+enum class SheetOrderOption(val label: String) {
+    HORIZONTAL("Left → Right"),
+    VERTICAL("Top → Bottom")
+}
+
+data class PagesPerSheetConfig(
+    val preset: PagesPerSheetPreset = PagesPerSheetPreset.FOUR,
+    val customCols: Int = 2,
+    val customRows: Int = 2,
+    val pageSize: PageSizePreset = PageSizePreset.A4,
+    val customWidthMm: Float = 210f,
+    val customHeightMm: Float = 297f,
+    val orientation: PageOrientationOption = PageOrientationOption.AUTO,
+    val order: SheetOrderOption = SheetOrderOption.HORIZONTAL,
+    val marginMm: Float = 8f,
+    val cellGapMm: Float = 4f,
+    val drawCellBorders: Boolean = true,
+    val includeSheetNumbers: Boolean = false
+) {
+    val effectiveCols: Int
+        get() = if (preset == PagesPerSheetPreset.CUSTOM) customCols.coerceIn(1, 6) else preset.cols
+
+    val effectiveRows: Int
+        get() = if (preset == PagesPerSheetPreset.CUSTOM) customRows.coerceIn(1, 6) else preset.rows
+
+    val pagesPerSheet: Int
+        get() = (effectiveCols * effectiveRows).coerceAtLeast(1)
+}
+
 enum class DocumentFilter(val label: String) {
     ORIGINAL("Original"),
     AUTO_ENHANCE("Auto-Enhance"),
@@ -187,8 +232,19 @@ data class ConversionConfig(
     val pageBackground: PageBackgroundOption = PageBackgroundOption.WHITE,
     val includePageNumbers: Boolean = false,
     val addThinBorder: Boolean = false,
+    val pagesPerSheet: PagesPerSheetPreset = PagesPerSheetPreset.ONE,
+    val sheetCustomCols: Int = 2,
+    val sheetCustomRows: Int = 2,
+    val sheetOrder: SheetOrderOption = SheetOrderOption.HORIZONTAL,
+    val cellGapMm: Float = 4f,
     val password: String? = null
-)
+) {
+    val effectiveCols: Int
+        get() = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomCols.coerceIn(1, 6) else pagesPerSheet.cols
+
+    val effectiveRows: Int
+        get() = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomRows.coerceIn(1, 6) else pagesPerSheet.rows
+}
 
 data class PdfDocument(
     val id: Long = 0,

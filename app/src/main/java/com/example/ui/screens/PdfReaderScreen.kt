@@ -2,6 +2,11 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,7 +64,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,8 +88,10 @@ import com.example.domain.model.AppPreferences
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ReaderScrollMode
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.theme.DeloMotion
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,8 +120,10 @@ fun PdfReaderScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
 
     var currentPage by remember { mutableIntStateOf(0) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    val zoomAnim = remember { Animatable(1f) }
+    val panAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val zoomScale by remember { derivedStateOf { zoomAnim.value } }
+    val panOffset by remember { derivedStateOf { panAnim.value } }
 
     LaunchedEffect(prefs.defaultReaderScrollMode) {
         scrollMode = prefs.defaultReaderScrollMode
@@ -233,13 +241,21 @@ fun PdfReaderScreen(
         }
     }
 
-    val bgColor = if (nightMode) Color(0xFF0E1013) else MaterialTheme.colorScheme.background
+    val bgColor by animateColorAsState(
+        targetValue = if (nightMode) Color(0xFF0E1013) else MaterialTheme.colorScheme.background,
+        animationSpec = tween(240, easing = DeloMotion.AppleEase),
+        label = "reader_bg_color"
+    )
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         containerColor = bgColor,
         topBar = {
-            AnimatedVisibility(visible = showChrome) {
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = DeloMotion.topBarEnter(),
+                exit = DeloMotion.topBarExit()
+            ) {
                 TopAppBar(
                     title = {
                         Column {
@@ -280,8 +296,10 @@ fun PdfReaderScreen(
                                 } else {
                                     ReaderScrollMode.VERTICAL
                                 }
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
+                                scope.launch {
+                                    zoomAnim.animateTo(1f, DeloMotion.snappySpring())
+                                    panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring())
+                                }
                             },
                             modifier = Modifier.testTag("reader_scroll_toggle")
                         ) {
@@ -315,7 +333,11 @@ fun PdfReaderScreen(
             }
         },
         bottomBar = {
-            AnimatedVisibility(visible = showChrome && pageCount > 1) {
+            AnimatedVisibility(
+                visible = showChrome && pageCount > 1,
+                enter = DeloMotion.bottomBarEnter(),
+                exit = DeloMotion.bottomBarExit()
+            ) {
                 Surface(
                     tonalElevation = 3.dp,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
@@ -378,12 +400,11 @@ fun PdfReaderScreen(
             }
         } else {
             val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-                val nextZoom = (zoomScale * zoomChange).coerceIn(1f, 5f)
-                zoomScale = nextZoom
-                panOffset = if (nextZoom > 1.01f) {
-                    panOffset + panChange
-                } else {
-                    Offset.Zero
+                val nextZoom = (zoomAnim.value * zoomChange).coerceIn(1f, 5f)
+                val nextPan = if (nextZoom > 1.01f) panAnim.value + panChange else Offset.Zero
+                scope.launch {
+                    zoomAnim.snapTo(nextZoom)
+                    panAnim.snapTo(nextPan)
                 }
             }
 
@@ -395,11 +416,13 @@ fun PdfReaderScreen(
                         detectTapGestures(
                             onTap = { showChrome = !showChrome },
                             onDoubleTap = {
-                                if (zoomScale > 1.2f) {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
-                                } else {
-                                    zoomScale = 2.5f
+                                scope.launch {
+                                    if (zoomAnim.value > 1.2f) {
+                                        launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
+                                        launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
+                                    } else {
+                                        zoomAnim.animateTo(2.4f, DeloMotion.snappySpring())
+                                    }
                                 }
                             }
                         )
@@ -412,6 +435,18 @@ fun PdfReaderScreen(
                 val targetWidthPx = (constraints.maxWidth * zoomScale.coerceAtMost(2f))
                     .roundToInt()
                     .coerceIn(720, 2000)
+
+                // Asynchronous background prefetch of +/- 1..2 neighboring pages for lag-free scrolling
+                LaunchedEffect(path, currentPage, pageCount, targetWidthPx, nightMode) {
+                    container.pdfRenderCache.prefetchPages(
+                        scope = scope,
+                        pathOrUri = path,
+                        currentPage = currentPage,
+                        pageCount = pageCount,
+                        targetWidthPx = targetWidthPx,
+                        nightMode = nightMode
+                    )
+                }
 
                 val contentMod = Modifier
                     .fillMaxSize()
@@ -449,12 +484,21 @@ fun PdfReaderScreen(
                 } else {
                     HorizontalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 1,
                         userScrollEnabled = zoomScale <= 1.05f,
                         modifier = contentMod
                     ) { pageIdx ->
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer {
+                                    val offset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
+                                        .coerceIn(-1f, 1f)
+                                    val depthScale = 1f - (abs(offset) * 0.055f)
+                                    scaleX = depthScale
+                                    scaleY = depthScale
+                                    alpha = 1f - (abs(offset) * 0.25f)
+                                }
                                 .padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -475,17 +519,23 @@ fun PdfReaderScreen(
                     }
                 }
 
-                if (zoomScale > 1.05f) {
+                AnimatedVisibility(
+                    visible = zoomScale > 1.05f,
+                    enter = DeloMotion.topBarEnter(),
+                    exit = DeloMotion.topBarExit(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(16.dp)
-                            .clickable {
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
+                                launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
                             }
+                        }
                     ) {
                         Text(
                             text = "${String.format("%.1f", zoomScale)}× Reset",
@@ -522,9 +572,9 @@ fun PdfReaderScreen(
                         currentPage = idx
                         scope.launch {
                             if (scrollMode == ReaderScrollMode.VERTICAL) {
-                                listState.scrollToItem(idx)
+                                listState.animateScrollToItem(idx)
                             } else {
-                                pagerState.scrollToPage(idx)
+                                pagerState.animateScrollToPage(idx)
                             }
                         }
                     }
@@ -554,6 +604,13 @@ private fun PdfRenderedPageCard(
         bitmap = renderCache.renderPage(pathOrUri, pageIndex, targetWidthPx, nightMode)
     }
 
+    val isReady = bitmap != null && bitmap?.isRecycled == false
+    val pageAlpha by animateFloatAsState(
+        targetValue = if (isReady) 1f else 0f,
+        animationSpec = tween(180, easing = DeloMotion.AppleEase),
+        label = "pdf_page_reveal"
+    )
+
     Surface(
         shape = RoundedCornerShape(8.dp),
         tonalElevation = 2.dp,
@@ -566,7 +623,9 @@ private fun PdfRenderedPageCard(
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Page ${pageIndex + 1}",
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = pageAlpha },
                 contentScale = ContentScale.FillWidth
             )
         } else {

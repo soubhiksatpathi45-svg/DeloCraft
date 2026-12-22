@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,6 +84,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.DeloCrimson
+import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSapphire
 import com.example.ui.theme.DeloSapphireDark
 import com.example.ui.theme.DeloSapphireLight
@@ -215,7 +214,7 @@ fun LiquidGlassCard(
             (focused || hovered) && onClick != null -> 1.018f
             else -> 1f
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = DeloMotion.liquidSpring(),
         label = "glass_press"
     )
 
@@ -353,7 +352,7 @@ fun LiquidGlassCircleWell(
             focused || hovered -> 1.06f
             else -> 1f
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = DeloMotion.liquidSpring(),
         label = "circle_glass_press"
     )
 
@@ -830,6 +829,7 @@ enum class DeloToolId(val title: String) {
     UNLOCK_PDF("Unlock PDF"),
     MANAGE_PAGES("Pages"),
     SPLIT_PDF("Split PDF"),
+    PAGES_PER_SHEET("Pages / Sheet"),
 
     MORE("More")
 }
@@ -916,6 +916,7 @@ fun ToolArtworkIcon(
             tint = ToolBadgeOrange,
             modifier = Modifier.size(size)
         )
+        DeloToolId.PAGES_PER_SHEET -> PagesPerSheetBadgeIcon(size)
         DeloToolId.MORE -> MoreGridBadgeIcon(size)
     }
 }
@@ -1034,6 +1035,38 @@ private fun MoreGridBadgeIcon(size: Dp) {
                 size = Size(cell * 0.90f, cell * 0.90f),
                 cornerRadius = r
             )
+        }
+    }
+}
+
+@Composable
+private fun PagesPerSheetBadgeIcon(size: Dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val sheetW = this.size.width * 0.84f
+        val sheetH = this.size.height * 0.92f
+        val sheetL = (this.size.width - sheetW) / 2f
+        val sheetT = (this.size.height - sheetH) / 2f
+        val sheetR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+        drawRoundRect(
+            color = ToolBadgeBlue.copy(alpha = 0.22f),
+            topLeft = Offset(sheetL, sheetT),
+            size = Size(sheetW, sheetH),
+            cornerRadius = sheetR
+        )
+        val pad = sheetW * 0.14f
+        val gap = sheetW * 0.10f
+        val cellW = (sheetW - pad * 2f - gap) / 2f
+        val cellH = (sheetH - pad * 2f - gap) / 2f
+        val cellR = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        for (r in 0..1) {
+            for (c in 0..1) {
+                drawRoundRect(
+                    color = ToolBadgeBlue,
+                    topLeft = Offset(sheetL + pad + c * (cellW + gap), sheetT + pad + r * (cellH + gap)),
+                    size = Size(cellW, cellH),
+                    cornerRadius = cellR
+                )
+            }
         }
     }
 }

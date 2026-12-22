@@ -14,12 +14,16 @@ import com.example.domain.model.PageBackgroundOption
 import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageOrientationOption
 import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PagesPerSheetConfig
+import com.example.domain.model.PagesPerSheetPreset
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ScalingOption
+import com.example.domain.model.SheetOrderOption
 import com.example.domain.model.WorkspaceImage
 import com.example.engine.ImageProcessingEngine
 import com.example.engine.PdfEditorEngine
 import com.example.engine.PdfGeneratorEngine
+import com.example.engine.PdfRenderCache
 import com.example.engine.SocialLinkHelper
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -533,5 +537,308 @@ class DeloCraftEngineTest {
             "Expected generated size for q=30 (${lowPdf.fileSizeBytes}) < q=95 (${highPdf.fileSizeBytes})",
             lowPdf.fileSizeBytes < highPdf.fileSizeBytes
         )
+    }
+
+    @Test
+    fun `imposePagesPerSheet creates expected N-up sheet counts and auto landscape orientation`() = runTest {
+        val srcPdf = File(storageHelper.tempDir, "five_pages_source.pdf")
+        PDDocument().use { pd ->
+            repeat(5) { idx ->
+                val page = com.tom_roush.pdfbox.pdmodel.PDPage()
+                pd.addPage(page)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(pd, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD, 18f)
+                    cs.newLineAtOffset(72f, 700f)
+                    cs.showText("Source Page ${idx + 1}")
+                    cs.endText()
+                }
+            }
+            pd.save(srcPdf)
+        }
+
+        val doc = PdfDocument(
+            id = 55L,
+            filePath = srcPdf.absolutePath,
+            contentUri = null,
+            displayName = "five_pages_source.pdf",
+            fileSizeBytes = srcPdf.length(),
+            pageCount = 5,
+            createdAt = 1000L,
+            modifiedAt = 1000L,
+            lastOpenedAt = 1000L,
+            lastReadPage = 0,
+            isFavorite = false,
+            isCreatedByApp = true,
+            isPasswordProtected = false
+        )
+
+        // 2-per-sheet on 5 pages -> 3 sheets, Auto orientation picks Landscape because 2 cols > 1 row
+        val twoUpConfig = PagesPerSheetConfig(
+            preset = PagesPerSheetPreset.TWO,
+            pageSize = PageSizePreset.A4,
+            orientation = PageOrientationOption.AUTO,
+            order = SheetOrderOption.HORIZONTAL,
+            marginMm = 8f,
+            cellGapMm = 4f,
+            drawCellBorders = true,
+            includeSheetNumbers = true
+        )
+        val twoUpResult = editorEngine.imposePagesPerSheet(doc, twoUpConfig).getOrThrow()
+        assertEquals(3, twoUpResult.pageCount)
+        assertTrue(twoUpResult.fileSizeBytes > 0L)
+
+        val twoUpFile = storageHelper.materializeToTempFile(twoUpResult.contentUri ?: twoUpResult.filePath)!!
+        PDDocument.load(twoUpFile).use { pd ->
+            assertEquals(3, pd.numberOfPages)
+            val box = pd.getPage(0).mediaBox
+            assertTrue("Expected landscape sheet for 2x1 layout", box.width > box.height)
+        }
+
+        // 4-per-sheet on 5 pages -> 2 sheets, Vertical reading order
+        val fourUpConfig = PagesPerSheetConfig(
+            preset = PagesPerSheetPreset.FOUR,
+            pageSize = PageSizePreset.A4,
+            orientation = PageOrientationOption.PORTRAIT,
+            order = SheetOrderOption.VERTICAL
+        )
+        val fourUpResult = editorEngine.imposePagesPerSheet(doc, fourUpConfig).getOrThrow()
+        assertEquals(2, fourUpResult.pageCount)
+
+        val fourUpFile = storageHelper.materializeToTempFile(fourUpResult.contentUri ?: fourUpResult.filePath)!!
+        PDDocument.load(fourUpFile).use { pd ->
+            assertEquals(2, pd.numberOfPages)
+            val box = pd.getPage(0).mediaBox
+            assertTrue("Expected portrait sheet for 2x2 portrait layout", box.height > box.width)
+        }
+    }
+
+    @Test
+    fun `generatePdf with PagesPerSheet packs multiple images per sheet accurately`() = runTest {
+        val imgs = (1..5).map { idx ->
+            val f = createSampleImageFile("nup_img_$idx.jpg", 360, 480)
+            WorkspaceImage("nup_$idx", f.absolutePath, "nup_img_$idx.jpg", f.length(), 1000L + idx)
+        }
+
+        val fourPerSheetCfg = ConversionConfig(
+            fileName = "Images_4_Per_Sheet",
+            compressionTier = CompressionTier.MEDIUM,
+            pageSize = PageSizePreset.A4,
+            pagesPerSheet = PagesPerSheetPreset.FOUR,
+            sheetOrder = SheetOrderOption.HORIZONTAL,
+            cellGapMm = 4f,
+            addThinBorder = true,
+            includePageNumbers = true
+        )
+        val fourResult = generatorEngine.generatePdf(imgs, fourPerSheetCfg) { _, _ -> }.getOrThrow()
+        assertEquals(2, fourResult.pageCount)
+        assertTrue(fourResult.fileSizeBytes > 0L)
+
+        val pdfFile = storageHelper.materializeToTempFile(fourResult.contentUri ?: fourResult.filePath)!!
+        PDDocument.load(pdfFile).use { pd ->
+            assertEquals(2, pd.numberOfPages)
+        }
+
+        val twoPerSheetCfg = ConversionConfig(
+            fileName = "Images_2_Per_Sheet",
+            compressionTier = CompressionTier.MEDIUM,
+            pageSize = PageSizePreset.A4,
+            orientation = PageOrientationOption.AUTO,
+            pagesPerSheet = PagesPerSheetPreset.TWO
+        )
+        val twoResult = generatorEngine.generatePdf(imgs.take(3), twoPerSheetCfg) { _, _ -> }.getOrThrow()
+        assertEquals(2, twoResult.pageCount)
+        val twoFile = storageHelper.materializeToTempFile(twoResult.contentUri ?: twoResult.filePath)!!
+        PDDocument.load(twoFile).use { pd ->
+            assertEquals(2, pd.numberOfPages)
+            val box = pd.getPage(0).mediaBox
+            assertTrue("Expected landscape sheet for 2-up image layout", box.width > box.height)
+        }
+    }
+
+    @Test
+    fun `pdfRenderCache prefetchPages handles multi-page bounds safely`() {
+        val cache = PdfRenderCache(context)
+        val srcPdf = File(storageHelper.tempDir, "prefetch_sample.pdf")
+        PDDocument().use { pd ->
+            repeat(3) { pd.addPage(com.tom_roush.pdfbox.pdmodel.PDPage()) }
+            pd.save(srcPdf)
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        cache.prefetchPages(
+            scope = scope,
+            pathOrUri = srcPdf.absolutePath,
+            currentPage = 1,
+            pageCount = 3,
+            targetWidthPx = 480,
+            nightMode = false
+        )
+        cache.clearAll()
+        assertEquals(0L, cache.cacheSizeBytes())
+    }
+
+    @Test
+    fun `imageProcessingEngine handles tiny bitmaps and extreme crop rects safely`() {
+        val tinyFile = createSampleImageFile("tiny_1x1.jpg", width = 1, height = 1)
+        val extremeCrop = ImageEditConfig(
+            cropRect = com.example.domain.model.NormalizedRect(
+                left = 0.99f,
+                top = 0.99f,
+                right = 1.0f,
+                bottom = 1.0f
+            )
+        )
+        val exported = imageEngine.processBitmapForExport(
+            sourcePath = tinyFile.absolutePath,
+            editConfig = extremeCrop,
+            exportMaxLongEdge = 512
+        )
+        assertTrue(exported != null && exported.width >= 1 && exported.height >= 1)
+        exported?.recycle()
+
+        val base = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        base.eraseColor(Color.WHITE)
+        val preview = imageEngine.renderPreviewFromBase(base, extremeCrop)
+        assertTrue(preview.width >= 1 && preview.height >= 1)
+        preview.recycle()
+
+        val degenerateCorners = listOf(
+            com.example.domain.model.NormalizedPoint(0.5f, 0.5f),
+            com.example.domain.model.NormalizedPoint(0.5f, 0.5f),
+            com.example.domain.model.NormalizedPoint(0.51f, 0.51f),
+            com.example.domain.model.NormalizedPoint(0.5f, 0.51f)
+        )
+        val warped = imageEngine.warpPerspective(base, degenerateCorners)
+        val maxW = maxOf(64, base.width * 2)
+        val maxH = maxOf(64, base.height * 2)
+        assertTrue(warped === base || (warped.width in 16..maxW && warped.height in 16..maxH))
+        assertTrue(warped.width >= 1 && warped.height >= 1)
+        if (warped !== base) warped.recycle()
+        base.recycle()
+    }
+
+    @Test
+    fun `storageHelper sanitizes file names and protects destination on empty overwrite`() {
+        val longRaw = "  Report\u0000:2026/*?" + "A".repeat(140) + "... .PDF  "
+        val clean = storageHelper.sanitizeFileName(longRaw)
+        assertFalse(clean.endsWith(".pdf", ignoreCase = true))
+        assertFalse(clean.endsWith("."))
+        assertFalse(clean.contains('\u0000'))
+        assertFalse(clean.contains(':'))
+        assertFalse(clean.contains('/'))
+        assertFalse(clean.contains('*'))
+        assertTrue("Expected sanitized length <= 110, got ${clean.length}", clean.length <= 110)
+
+        val dest = File(storageHelper.tempDir, "atomic_target.pdf").apply {
+            writeText("ORIGINAL_PDF_BYTES")
+        }
+        val emptySource = File(storageHelper.tempDir, "empty_src.pdf").apply {
+            writeBytes(ByteArray(0))
+        }
+        val missingSource = File(storageHelper.tempDir, "does_not_exist.pdf")
+
+        assertFalse(storageHelper.overwriteDestination(dest.absolutePath, null, emptySource))
+        assertEquals("ORIGINAL_PDF_BYTES", dest.readText())
+        assertFalse(storageHelper.overwriteDestination(dest.absolutePath, null, missingSource))
+        assertEquals("ORIGINAL_PDF_BYTES", dest.readText())
+
+        val validSource = File(storageHelper.tempDir, "valid_src.pdf").apply {
+            writeText("NEW_PDF_BYTES")
+        }
+        assertTrue(storageHelper.overwriteDestination(dest.absolutePath, null, validSource))
+        assertEquals("NEW_PDF_BYTES", dest.readText())
+        dest.delete()
+        emptySource.delete()
+        validSource.delete()
+    }
+
+    @Test
+    fun `officeConversionEngine rejects invalid docx instead of dumping binary bytes`() = runTest {
+        val officeEngine = com.example.engine.OfficeConversionEngine(
+            context = context,
+            storageHelper = storageHelper,
+            pdfEditorEngine = editorEngine,
+            imageEngine = imageEngine
+        )
+        val bogusFile = File(storageHelper.tempDir, "fake_doc.docx").apply {
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00, 0x11, 0x22, 0x33))
+        }
+        val result = officeEngine.docxToPdf(bogusFile.absolutePath, "Should_Fail")
+        assertTrue("Expected invalid .docx to fail cleanly", result.isFailure)
+        bogusFile.delete()
+    }
+
+    @Test
+    fun `runCatchingCancellable rethrows CancellationException and wraps normal errors`() {
+        var rethrown = false
+        try {
+            com.example.engine.runCatchingCancellable {
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            rethrown = true
+        }
+        assertTrue(rethrown)
+
+        val failureResult = com.example.engine.runCatchingCancellable<String> {
+            throw IllegalStateException("boom")
+        }
+        assertTrue(failureResult.isFailure)
+        assertTrue(failureResult.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun `pdfRepository renameDocument handles same name no-op and keeps disk and db in sync`() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.DeloCraftDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val scanner = com.example.data.local.DevicePdfScanner(context, storageHelper)
+            val repo = com.example.data.repository.PdfRepository(
+                context = context,
+                pdfDao = db.pdfDocumentDao(),
+                signatureDao = db.signatureDao(),
+                draftDao = db.draftSessionDao(),
+                scanner = scanner,
+                storageHelper = storageHelper
+            )
+
+            val pdfFile = File(storageHelper.tempDir, "Rename_Source.pdf")
+            PDDocument().use { pd ->
+                pd.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+                pd.save(pdfFile)
+            }
+            val registered = repo.registerCreatedPdf(
+                filePath = pdfFile.absolutePath,
+                contentUri = null,
+                displayName = pdfFile.name,
+                fileSizeBytes = pdfFile.length(),
+                pageCount = 1,
+                isPasswordProtected = false
+            )
+
+            // Same-name rename is a safe no-op
+            val noOp = repo.renameDocument(registered, "Rename_Source")
+            assertEquals(registered.displayName, noOp?.displayName)
+            assertTrue(pdfFile.exists())
+
+            // Rename updates both disk file and DB row
+            val renamed = repo.renameDocument(registered, "Renamed_Target")
+            assertTrue(renamed != null)
+            assertEquals("Renamed_Target.pdf", renamed?.displayName)
+            assertFalse(pdfFile.exists())
+            val newFile = File(renamed!!.filePath)
+            assertTrue(newFile.exists())
+            assertEquals("Renamed_Target.pdf", repo.getById(registered.id)?.displayName)
+
+            // Missing backing file aborts without mutating DB
+            newFile.delete()
+            val failed = repo.renameDocument(renamed, "Should_Not_Persist")
+            assertEquals(null, failed)
+            assertEquals("Renamed_Target.pdf", repo.getById(registered.id)?.displayName)
+        } finally {
+            db.close()
+        }
     }
 }

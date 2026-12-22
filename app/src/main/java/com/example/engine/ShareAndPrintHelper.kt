@@ -33,7 +33,7 @@ class ShareAndPrintHelper(
         val chooser = Intent.createChooser(intent, "Share ${doc.displayName}").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun shareMultiplePdfs(docs: List<PdfDocument>) {
@@ -51,7 +51,7 @@ class ShareAndPrintHelper(
         val chooser = Intent.createChooser(intent, "Share ${uris.size} PDFs").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun shareDocument(
@@ -78,7 +78,7 @@ class ShareAndPrintHelper(
         val chooser = Intent.createChooser(intent, "Share $displayName").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun printPdf(activityContext: Context, doc: PdfDocument) {
