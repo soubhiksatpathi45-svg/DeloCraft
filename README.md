@@ -9,8 +9,7 @@
 - **[Browse All Releases on GitHub](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases)**
 - **[Direct Download: `DeloCraft.apk` (Latest Release)](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases/latest/download/DeloCraft.apk)**
 
-> **Install steps:** Download `DeloCraft.apk` from the latest release above, open it on your Android device (Android 7.0+), and allow installation from your browser or file manager if prompted.  
-> *(If no release is published yet, open [Actions → Build & Release APK](https://github.com/soubhiksatpathi45-svg/DeloCraft/actions) and click **Run workflow**, or push a tag like `v1.0.0` to build and publish `DeloCraft.apk` automatically.)*
+> **Install steps:** Download `DeloCraft.apk` from the latest release above, open it on your Android device (Android 7.0+), and allow installation from your browser or file manager if prompted.
 
 ## About
 
