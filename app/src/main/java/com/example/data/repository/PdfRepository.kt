@@ -1,0 +1,273 @@
+package com.example.data.repository
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import com.example.data.local.DevicePdfScanner
+import com.example.data.local.DraftSessionDao
+import com.example.data.local.DraftSessionEntity
+import com.example.data.local.PdfDocumentDao
+import com.example.data.local.PdfDocumentEntity
+import com.example.data.local.SignatureDao
+import com.example.data.local.SignatureEntity
+import com.example.data.local.StorageHelper
+import com.example.domain.model.PdfDocument
+import com.example.domain.model.SavedSignature
+import com.example.domain.model.WorkspaceImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.io.File
+
+class PdfRepository(
+    private val context: Context,
+    private val pdfDao: PdfDocumentDao,
+    private val signatureDao: SignatureDao,
+    private val draftDao: DraftSessionDao,
+    private val scanner: DevicePdfScanner,
+    private val storageHelper: StorageHelper
+) {
+    val allPdfs: Flow<List<PdfDocument>> = pdfDao.observeAll().map { list -> list.map { it.toDomain() } }
+    val createdPdfs: Flow<List<PdfDocument>> = pdfDao.observeCreated().map { list -> list.map { it.toDomain() } }
+    val recentPdfs: Flow<List<PdfDocument>> = pdfDao.observeRecent().map { list -> list.map { it.toDomain() } }
+    val favoritePdfs: Flow<List<PdfDocument>> = pdfDao.observeFavorites().map { list -> list.map { it.toDomain() } }
+    val savedSignatures: Flow<List<SavedSignature>> = signatureDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    suspend fun syncWithDevice() = withContext(Dispatchers.IO) {
+        // 1. Validate existing DB entries for external deletions
+        val existing = pdfDao.getAllSnapshot()
+        val missingIds = existing.filter { !scanner.exists(it.filePath, it.contentUri) }.map { it.id }
+        if (missingIds.isNotEmpty()) {
+            pdfDao.deleteByIds(missingIds)
+        }
+
+        // 2. Scan device MediaStore + DeloCraft folders (skipping re-inspection for unchanged PDFs)
+        val existingByPath = existing.associateBy { it.filePath }
+        val knownMetadata = existingByPath.mapValues { (_, doc) ->
+            com.example.data.local.CachedPdfMeta(
+                fileSizeBytes = doc.fileSizeBytes,
+                modifiedAt = doc.modifiedAt,
+                pageCount = doc.pageCount,
+                isPasswordProtected = doc.isPasswordProtected
+            )
+        }
+        val scanned = scanner.scanDevicePdfs(knownMetadata)
+        for (info in scanned) {
+            val prev = existingByPath[info.filePath]
+            if (prev == null) {
+                pdfDao.upsert(
+                    PdfDocumentEntity(
+                        filePath = info.filePath,
+                        contentUri = info.contentUri,
+                        displayName = info.displayName,
+                        fileSizeBytes = info.fileSizeBytes,
+                        pageCount = info.pageCount,
+                        createdAt = info.createdAt,
+                        modifiedAt = info.modifiedAt,
+                        isCreatedByApp = info.isCreatedByApp,
+                        isPasswordProtected = info.isPasswordProtected
+                    )
+                )
+            } else if (
+                prev.fileSizeBytes != info.fileSizeBytes ||
+                prev.pageCount != info.pageCount ||
+                prev.isPasswordProtected != info.isPasswordProtected
+            ) {
+                pdfDao.update(
+                    prev.copy(
+                        displayName = info.displayName,
+                        fileSizeBytes = info.fileSizeBytes,
+                        pageCount = info.pageCount,
+                        modifiedAt = info.modifiedAt,
+                        isPasswordProtected = info.isPasswordProtected,
+                        contentUri = info.contentUri ?: prev.contentUri
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun getById(id: Long): PdfDocument? = withContext(Dispatchers.IO) {
+        pdfDao.getById(id)?.toDomain()
+    }
+
+    suspend fun registerCreatedPdf(
+        filePath: String,
+        contentUri: String?,
+        displayName: String,
+        fileSizeBytes: Long,
+        pageCount: Int,
+        isPasswordProtected: Boolean,
+        isCreatedByApp: Boolean = true
+    ): PdfDocument = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val existing = pdfDao.getByPath(filePath)
+        val entity = if (existing != null) {
+            existing.copy(
+                contentUri = contentUri ?: existing.contentUri,
+                displayName = displayName,
+                fileSizeBytes = fileSizeBytes,
+                pageCount = pageCount,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isCreatedByApp = isCreatedByApp || existing.isCreatedByApp,
+                isPasswordProtected = isPasswordProtected
+            )
+        } else {
+            PdfDocumentEntity(
+                filePath = filePath,
+                contentUri = contentUri,
+                displayName = displayName,
+                fileSizeBytes = fileSizeBytes,
+                pageCount = pageCount,
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isCreatedByApp = isCreatedByApp,
+                isPasswordProtected = isPasswordProtected
+            )
+        }
+        val rowId = pdfDao.upsert(entity)
+        val resolvedId = if (existing != null) existing.id else rowId
+        pdfDao.getById(resolvedId)?.toDomain() ?: entity.copy(id = resolvedId).toDomain()
+    }
+
+    suspend fun importSafPdf(uri: Uri): PdfDocument? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val info = scanner.inspectUri(uri) ?: return@withContext null
+        val existing = pdfDao.getByPath(info.filePath)
+        val entity = existing?.copy(
+            displayName = info.displayName,
+            fileSizeBytes = info.fileSizeBytes,
+            pageCount = info.pageCount,
+            modifiedAt = info.modifiedAt,
+            isPasswordProtected = info.isPasswordProtected
+        ) ?: PdfDocumentEntity(
+            filePath = info.filePath,
+            contentUri = info.contentUri,
+            displayName = info.displayName,
+            fileSizeBytes = info.fileSizeBytes,
+            pageCount = info.pageCount,
+            createdAt = info.createdAt,
+            modifiedAt = info.modifiedAt,
+            lastOpenedAt = System.currentTimeMillis(),
+            isCreatedByApp = false,
+            isPasswordProtected = info.isPasswordProtected
+        )
+        val id = pdfDao.upsert(entity)
+        val resolved = if (existing != null) existing.id else id
+        pdfDao.getById(resolved)?.toDomain()
+    }
+
+    suspend fun setFavorite(id: Long, favorite: Boolean) = withContext(Dispatchers.IO) {
+        pdfDao.setFavorite(id, favorite)
+    }
+
+    suspend fun markOpened(id: Long) = withContext(Dispatchers.IO) {
+        val doc = pdfDao.getById(id) ?: return@withContext
+        pdfDao.updateReadProgress(id, System.currentTimeMillis(), doc.lastReadPage)
+    }
+
+    suspend fun updateLastReadPage(id: Long, page: Int) = withContext(Dispatchers.IO) {
+        pdfDao.updateLastReadPage(id, page, System.currentTimeMillis())
+    }
+
+    suspend fun renameDocument(doc: PdfDocument, newBaseName: String): PdfDocument? = withContext(Dispatchers.IO) {
+        val cleanName = storageHelper.sanitizeFileName(newBaseName) + ".pdf"
+        var newPath = doc.filePath
+        var newUri = doc.contentUri
+
+        if (!doc.filePath.startsWith("content://")) {
+            val file = File(doc.filePath)
+            if (file.exists() && file.parentFile != null) {
+                val target = storageHelper.resolveUniqueFile(file.parentFile!!, cleanName)
+                if (file.renameTo(target)) {
+                    newPath = target.absolutePath
+                    newUri = storageHelper.getShareableUri(target)?.toString()
+                }
+            }
+        } else if (doc.contentUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                }
+                context.contentResolver.update(Uri.parse(doc.contentUri), values, null, null)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        pdfDao.updateRename(doc.id, cleanName, newPath, newUri, now)
+        pdfDao.getById(doc.id)?.toDomain()
+    }
+
+    suspend fun deleteDocuments(docs: List<PdfDocument>) = withContext(Dispatchers.IO) {
+        for (doc in docs) {
+            if (!doc.filePath.startsWith("content://")) {
+                runCatching { File(doc.filePath).delete() }
+            }
+            if (doc.contentUri != null && doc.contentUri.startsWith("content://media/")) {
+                runCatching { context.contentResolver.delete(Uri.parse(doc.contentUri), null, null) }
+            }
+        }
+        pdfDao.deleteByIds(docs.map { it.id })
+    }
+
+    suspend fun updateAfterEdit(
+        docId: Long,
+        locked: Boolean,
+        sizeBytes: Long,
+        pageCount: Int
+    ) = withContext(Dispatchers.IO) {
+        pdfDao.updateMetadata(docId, locked, sizeBytes, pageCount, System.currentTimeMillis())
+    }
+
+    suspend fun saveSignatureBitmapFile(name: String, file: File): SavedSignature = withContext(Dispatchers.IO) {
+        val id = signatureDao.insert(SignatureEntity(name = name, filePath = file.absolutePath))
+        SavedSignature(id = id, name = name, filePath = file.absolutePath, createdAt = System.currentTimeMillis())
+    }
+
+    suspend fun deleteSignature(signature: SavedSignature) = withContext(Dispatchers.IO) {
+        runCatching { File(signature.filePath).delete() }
+        signatureDao.deleteById(signature.id)
+    }
+
+    suspend fun saveDraftWorkspace(images: List<WorkspaceImage>) = withContext(Dispatchers.IO) {
+        if (images.isEmpty()) {
+            draftDao.clearDraft()
+        } else {
+            val json = Json.encodeToString(images)
+            draftDao.saveDraft(DraftSessionEntity(id = 1, workspaceJson = json, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun loadDraftWorkspace(): List<WorkspaceImage> = withContext(Dispatchers.IO) {
+        val entity = draftDao.getDraft() ?: return@withContext emptyList()
+        runCatching {
+            Json.decodeFromString<List<WorkspaceImage>>(entity.workspaceJson)
+                .filter { storageHelper.existsUriOrFile(it.sourcePath) }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun clearDraftWorkspace() = withContext(Dispatchers.IO) {
+        draftDao.clearDraft()
+    }
+
+    private fun StorageHelper.existsUriOrFile(path: String): Boolean {
+        return if (path.startsWith("content://")) {
+            runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }
+                .getOrDefault(false)
+        } else {
+            File(path).exists()
+        }
+    }
+}

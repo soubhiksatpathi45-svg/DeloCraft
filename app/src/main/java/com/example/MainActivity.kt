@@ -1,0 +1,381 @@
+package com.example
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.data.local.StoragePermissionHelper
+import com.example.domain.model.AppPreferences
+import com.example.engine.DevicePerformanceProfile
+import com.example.ui.navigation.DeloRoute
+import com.example.ui.screens.CameraScannerScreen
+import com.example.ui.screens.ConversionSuccessScreen
+import com.example.ui.screens.GalleryPickerScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HomeViewModel
+import com.example.ui.screens.ImageEditorScreen
+import com.example.ui.screens.PdfAnnotatorScreen
+import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.screens.PdfToolsScreen
+import com.example.ui.screens.PermissionGateScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.ToolsHubScreen
+import com.example.ui.screens.WorkspaceScreen
+import com.example.ui.theme.DeloCraftTheme
+import com.example.ui.viewmodel.SharedWorkspaceViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val incomingPdfUri: Uri? = if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data
+        } else null
+
+        val appContainer = (application as DeloCraftApp).container
+
+        setContent {
+            val prefs by appContainer.preferencesRepository.preferences
+                .collectAsStateWithLifecycle(AppPreferences())
+
+            val context = LocalContext.current
+            val profile = remember(prefs.performanceMode) {
+                DevicePerformanceProfile.detect(context, prefs.performanceMode)
+            }
+            LaunchedEffect(profile) {
+                appContainer.applyPerformanceMode(prefs.performanceMode)
+            }
+
+            DeloCraftTheme(
+                themeMode = prefs.themeMode,
+                reducedGlassEffects = profile.reducedGlassEffects
+            ) {
+                val navController = rememberNavController()
+                val navMs = profile.navTransitionDurationMs
+
+                val homeViewModel: HomeViewModel = viewModel(
+                    factory = HomeViewModel.factory(appContainer)
+                )
+                val workspaceViewModel: SharedWorkspaceViewModel = viewModel(
+                    factory = SharedWorkspaceViewModel.factory(context, appContainer)
+                )
+
+                // Handle external "Open with DeloCraft" PDF VIEW intents
+                LaunchedEffect(incomingPdfUri) {
+                    if (incomingPdfUri != null) {
+                        val imported = appContainer.pdfRepository.importSafPdf(incomingPdfUri)
+                        if (imported != null) {
+                            navController.navigate(DeloRoute.PdfReader(imported.id)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
+
+                val appleLaunchEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                NavHost(
+                    navController = navController,
+                    startDestination = DeloRoute.Splash,
+                    enterTransition = {
+                        fadeIn(tween(navMs, easing = appleLaunchEase)) +
+                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 14 }
+                    },
+                    exitTransition = {
+                        fadeOut(tween((navMs * 0.78f).toInt())) +
+                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 18 }
+                    },
+                    popEnterTransition = {
+                        fadeIn(tween(navMs, easing = appleLaunchEase)) +
+                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 18 }
+                    },
+                    popExitTransition = {
+                        fadeOut(tween((navMs * 0.78f).toInt())) +
+                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 14 }
+                    }
+                ) {
+                    composable<DeloRoute.Splash>(
+                        enterTransition = { fadeIn(tween(140, easing = appleLaunchEase)) },
+                        exitTransition = {
+                            fadeOut(tween((navMs * 1.15f).toInt(), easing = appleLaunchEase)) +
+                                scaleOut(
+                                    animationSpec = tween((navMs * 1.15f).toInt(), easing = appleLaunchEase),
+                                    targetScale = 1.08f
+                                )
+                        }
+                    ) {
+                        SplashScreen(
+                            splashDurationMs = profile.splashDurationMs,
+                            onFinished = {
+                                val nextRoute = if (StoragePermissionHelper.hasFileManagerPermission(context)) {
+                                    DeloRoute.Home
+                                } else {
+                                    DeloRoute.PermissionGate
+                                }
+                                navController.navigate(nextRoute) {
+                                    popUpTo(DeloRoute.Splash) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.PermissionGate>(
+                        enterTransition = {
+                            fadeIn(tween((navMs * 1.2f).toInt(), easing = appleLaunchEase)) +
+                                scaleIn(
+                                    animationSpec = tween((navMs * 1.2f).toInt(), easing = appleLaunchEase),
+                                    initialScale = 0.94f
+                                )
+                        }
+                    ) {
+                        PermissionGateScreen(
+                            onPermissionGranted = {
+                                homeViewModel.refreshDevicePdfs()
+                                navController.navigate(DeloRoute.Home) {
+                                    popUpTo(DeloRoute.PermissionGate) { inclusive = true }
+                                }
+                            },
+                            onDeclineExit = {
+                                finishAffinity()
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.Home>(
+                        enterTransition = {
+                            fadeIn(tween((navMs * 1.2f).toInt(), easing = appleLaunchEase)) +
+                                scaleIn(
+                                    animationSpec = tween((navMs * 1.2f).toInt(), easing = appleLaunchEase),
+                                    initialScale = 0.94f
+                                )
+                        }
+                    ) {
+                        HomeScreen(
+                            container = appContainer,
+                            homeViewModel = homeViewModel,
+                            workspaceViewModel = workspaceViewModel,
+                            onNavigateToGallery = {
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false))
+                            },
+                            onNavigateToCamera = { idCardMode ->
+                                navController.navigate(
+                                    DeloRoute.CameraScanner(
+                                        appendMode = false,
+                                        startInIdCardMode = idCardMode
+                                    )
+                                )
+                            },
+                            onNavigateToWorkspace = {
+                                navController.navigate(DeloRoute.Workspace)
+                            },
+                            onNavigateToReader = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId))
+                            },
+                            onNavigateToAnnotator = { docId, toolName ->
+                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName))
+                            },
+                            onNavigateToTools = { toolIdx, preselectedId, preferUnlock ->
+                                navController.navigate(
+                                    DeloRoute.PdfTools(toolIdx, preselectedId, preferUnlock)
+                                )
+                            },
+                            onNavigateToToolsHub = {
+                                navController.navigate(DeloRoute.ToolsHub)
+                            },
+                            onNavigateToSettings = {
+                                navController.navigate(DeloRoute.Settings)
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.ToolsHub> {
+                        ToolsHubScreen(
+                            container = appContainer,
+                            homeViewModel = homeViewModel,
+                            onBack = { navController.popBackStack() },
+                            onNavigateToGallery = {
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false))
+                            },
+                            onNavigateToCamera = { idCardMode ->
+                                navController.navigate(
+                                    DeloRoute.CameraScanner(
+                                        appendMode = false,
+                                        startInIdCardMode = idCardMode
+                                    )
+                                )
+                            },
+                            onNavigateToReader = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId))
+                            },
+                            onNavigateToAnnotator = { docId, toolName ->
+                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName))
+                            },
+                            onNavigateToTools = { toolIdx, preselectedId, preferUnlock ->
+                                navController.navigate(
+                                    DeloRoute.PdfTools(toolIdx, preselectedId, preferUnlock)
+                                )
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.GalleryPicker> { entry ->
+                        val route = entry.toRoute<DeloRoute.GalleryPicker>()
+                        GalleryPickerScreen(
+                            appendMode = route.appendMode,
+                            workspaceViewModel = workspaceViewModel,
+                            onBack = { navController.popBackStack() },
+                            onImported = {
+                                if (route.appendMode) {
+                                    navController.popBackStack()
+                                } else {
+                                    navController.navigate(DeloRoute.Workspace) {
+                                        popUpTo(DeloRoute.Home)
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.CameraScanner> { entry ->
+                        val route = entry.toRoute<DeloRoute.CameraScanner>()
+                        CameraScannerScreen(
+                            container = appContainer,
+                            appendMode = route.appendMode,
+                            workspaceViewModel = workspaceViewModel,
+                            onBack = { navController.popBackStack() },
+                            onFinishedScanning = {
+                                if (route.appendMode) {
+                                    navController.popBackStack()
+                                } else {
+                                    navController.navigate(DeloRoute.Workspace) {
+                                        popUpTo(DeloRoute.Home)
+                                    }
+                                }
+                            },
+                            startInIdCardMode = route.startInIdCardMode
+                        )
+                    }
+
+                    composable<DeloRoute.Workspace> {
+                        WorkspaceScreen(
+                            container = appContainer,
+                            workspaceViewModel = workspaceViewModel,
+                            onBack = { navController.popBackStack() },
+                            onAddFromGallery = {
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = true))
+                            },
+                            onAddFromCamera = {
+                                navController.navigate(DeloRoute.CameraScanner(appendMode = true))
+                            },
+                            onOpenEditor = { idx ->
+                                navController.navigate(DeloRoute.ImageEditor(initialIndex = idx))
+                            },
+                            onConversionSuccess = { createdDoc ->
+                                navController.navigate(DeloRoute.ConversionSuccess(createdDoc.id)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.ImageEditor> { entry ->
+                        val route = entry.toRoute<DeloRoute.ImageEditor>()
+                        ImageEditorScreen(
+                            initialIndex = route.initialIndex,
+                            container = appContainer,
+                            workspaceViewModel = workspaceViewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<DeloRoute.ConversionSuccess> { entry ->
+                        val route = entry.toRoute<DeloRoute.ConversionSuccess>()
+                        ConversionSuccessScreen(
+                            documentId = route.documentId,
+                            container = appContainer,
+                            onOpenPdf = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            },
+                            onDoneHome = {
+                                navController.popBackStack(DeloRoute.Home, inclusive = false)
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.PdfReader> { entry ->
+                        val route = entry.toRoute<DeloRoute.PdfReader>()
+                        PdfReaderScreen(
+                            documentId = route.documentId,
+                            container = appContainer,
+                            onBack = { navController.popBackStack() },
+                            onOpenAnnotator = { docId ->
+                                navController.navigate(DeloRoute.PdfAnnotator(docId))
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.PdfAnnotator> { entry ->
+                        val route = entry.toRoute<DeloRoute.PdfAnnotator>()
+                        PdfAnnotatorScreen(
+                            documentId = route.documentId,
+                            container = appContainer,
+                            onBack = { navController.popBackStack() },
+                            onSaved = { savedId ->
+                                navController.navigate(DeloRoute.PdfReader(savedId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            },
+                            initialToolName = route.initialToolName
+                        )
+                    }
+
+                    composable<DeloRoute.PdfTools> { entry ->
+                        val route = entry.toRoute<DeloRoute.PdfTools>()
+                        PdfToolsScreen(
+                            initialToolIndex = route.initialToolIndex,
+                            preselectedDocId = route.preselectedDocId,
+                            container = appContainer,
+                            onBack = { navController.popBackStack() },
+                            onOpenReader = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            },
+                            preferUnlock = route.preferUnlock
+                        )
+                    }
+
+                    composable<DeloRoute.Settings> {
+                        SettingsScreen(
+                            container = appContainer,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

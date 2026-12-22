@@ -1,0 +1,6 @@
+{
+  "name": "DeloCraft",
+  "description": "Offline Image to PDF Maker, Document Scanner, PDF Reader, and Annotator with zero watermarks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

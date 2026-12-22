@@ -1,0 +1,259 @@
+package com.example.domain.model
+
+import kotlinx.serialization.Serializable
+
+enum class HomeTab(val label: String) {
+    ALL("All PDFs"),
+    CREATED("Created"),
+    RECENT("Recent"),
+    FAVORITES("Favorites")
+}
+
+enum class SortField(val label: String) {
+    MODIFIED_DATE("Modified Date"),
+    CREATED_DATE("Created Date"),
+    NAME("Name"),
+    FILE_SIZE("File Size")
+}
+
+enum class SortDirection {
+    ASCENDING,
+    DESCENDING
+}
+
+data class SortOption(
+    val field: SortField = SortField.MODIFIED_DATE,
+    val direction: SortDirection = SortDirection.DESCENDING
+)
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("System Default"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+enum class PerformanceMode(val label: String, val description: String) {
+    AUTO("Auto", "Tunes RAM & effects for your phone"),
+    BALANCED("Balanced", "Full Liquid Glass & sharp 32-bit pages"),
+    LITE("Budget Lite", "50% less RAM, ultra-fast on 2–4 GB phones")
+}
+
+enum class ReaderScrollMode(val label: String) {
+    VERTICAL("Vertical Scroll"),
+    HORIZONTAL("Horizontal Swipe")
+}
+
+enum class CompressionTier(
+    val label: String,
+    val jpegQuality: Int,
+    val maxLongEdgePx: Int,
+    val description: String
+) {
+    ORIGINAL("Original", 100, Int.MAX_VALUE, "100% quality, full resolution"),
+    HIGH("High", 85, 2400, "85% quality, up to 2400px"),
+    MEDIUM("Medium", 65, 1600, "65% quality, balanced (Default)"),
+    LOW("Low", 40, 1080, "40% quality, smallest file")
+}
+
+enum class PageSizePreset(
+    val label: String,
+    val widthPt: Float,
+    val heightPt: Float
+) {
+    FIT_TO_IMAGE("Fit to Image (Auto)", 0f, 0f),
+    A4("A4 (210×297 mm)", 595.28f, 841.89f),
+    US_LETTER("US Letter (8.5×11 in)", 612f, 792f),
+    LEGAL("Legal (8.5×14 in)", 612f, 1008f),
+    A3("A3 (297×420 mm)", 841.89f, 1190.55f),
+    A5("A5 (148×210 mm)", 419.53f, 595.28f),
+    BUSINESS_CARD("Business Card (3.5×2 in)", 252f, 144f),
+    CUSTOM("Custom Size (mm)", 595.28f, 841.89f)
+}
+
+enum class PageBackgroundOption(val label: String, val r: Int, val g: Int, val b: Int) {
+    WHITE("White", 255, 255, 255),
+    WARM_PAPER("Warm Cream", 250, 246, 238),
+    SOFT_GRAY("Soft Gray", 241, 244, 249),
+    DARK("Dark Canvas", 20, 23, 32)
+}
+
+enum class PageOrientationOption(val label: String) {
+    AUTO("Auto"),
+    PORTRAIT("Portrait"),
+    LANDSCAPE("Landscape")
+}
+
+enum class PageMarginOption(val label: String, val marginPt: Float) {
+    NONE("None (0mm)", 0f),
+    SMALL("Small (8mm)", 22.68f),
+    NORMAL("Normal (16mm)", 45.35f),
+    LARGE("Large (24mm)", 68.03f)
+}
+
+enum class ScalingOption(val label: String) {
+    FIT_INSIDE("Fit Inside"),
+    FILL_PAGE("Fill Page")
+}
+
+enum class DocumentFilter(val label: String) {
+    ORIGINAL("Original"),
+    AUTO_ENHANCE("Auto-Enhance"),
+    MAGIC_COLOR("Magic Color"),
+    GRAYSCALE("Grayscale"),
+    CRISP_BW("Crisp B&W"),
+    LIGHTEN("Lighten")
+}
+
+enum class CropAspectPreset(val label: String, val ratio: Float?) {
+    ORIGINAL("Original", null),
+    FREE("Free", null),
+    A4("A4", 210f / 297f),
+    US_LETTER("US Letter", 8.5f / 11f),
+    ID_CARD("ID Card", 85.6f / 53.98f),
+    SQUARE("1:1", 1f),
+    FOUR_THREE("4:3", 4f / 3f),
+    SIXTEEN_NINE("16:9", 16f / 9f)
+}
+
+enum class TargetDpiOption(val label: String, val maxLongEdgePx: Int) {
+    AUTO("Auto-Fit", 0),
+    DPI_72("72 DPI (Screen)", 1000),
+    DPI_150("150 DPI (Standard)", 1800),
+    DPI_300("300 DPI (Print)", 3500)
+}
+
+@Serializable
+data class NormalizedPoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+data class NormalizedRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
+)
+
+@Serializable
+data class DoodlePath(
+    val points: List<NormalizedPoint>,
+    val colorArgb: Long,
+    val strokeWidthNorm: Float,
+    val alpha: Float = 1f,
+    val isHighlighter: Boolean = false
+)
+
+@Serializable
+data class ImageEditConfig(
+    val rotationDegrees: Int = 0,
+    val straightenDegrees: Float = 0f,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val cropRect: NormalizedRect = NormalizedRect(),
+    val perspectiveCorners: List<NormalizedPoint>? = null, // TL, TR, BR, BL in 0..1
+    val filter: DocumentFilter = DocumentFilter.ORIGINAL,
+    val brightness: Float = 0f, // -0.5..0.5
+    val contrast: Float = 1f,   // 0.5..1.8
+    val saturation: Float = 1f, // 0..2
+    val scalePercent: Int = 100,
+    val targetDpi: TargetDpiOption = TargetDpiOption.AUTO,
+    val compressionTierOverride: CompressionTier? = null,
+    val doodles: List<DoodlePath> = emptyList()
+)
+
+@Serializable
+data class WorkspaceImage(
+    val id: String,
+    val sourcePath: String,
+    val displayName: String,
+    val sizeBytes: Long,
+    val dateAddedMs: Long,
+    val editConfig: ImageEditConfig = ImageEditConfig()
+)
+
+data class ConversionConfig(
+    val fileName: String,
+    val compressionTier: CompressionTier = CompressionTier.MEDIUM,
+    val customJpegQuality: Int? = null,
+    val pageSize: PageSizePreset = PageSizePreset.FIT_TO_IMAGE,
+    val customWidthMm: Float = 210f,
+    val customHeightMm: Float = 297f,
+    val orientation: PageOrientationOption = PageOrientationOption.AUTO,
+    val margin: PageMarginOption = PageMarginOption.NONE,
+    val customMarginMm: Float? = null,
+    val scaling: ScalingOption = ScalingOption.FIT_INSIDE,
+    val pageBackground: PageBackgroundOption = PageBackgroundOption.WHITE,
+    val includePageNumbers: Boolean = false,
+    val addThinBorder: Boolean = false,
+    val password: String? = null
+)
+
+data class PdfDocument(
+    val id: Long = 0,
+    val filePath: String,
+    val contentUri: String?,
+    val displayName: String,
+    val fileSizeBytes: Long,
+    val pageCount: Int,
+    val createdAt: Long,
+    val modifiedAt: Long,
+    val lastOpenedAt: Long,
+    val lastReadPage: Int,
+    val isFavorite: Boolean,
+    val isCreatedByApp: Boolean,
+    val isPasswordProtected: Boolean
+)
+
+data class SavedSignature(
+    val id: Long = 0,
+    val name: String,
+    val filePath: String,
+    val createdAt: Long
+)
+
+@Serializable
+data class PdfTextAnnotation(
+    val id: String,
+    val pageIndex: Int,
+    val text: String,
+    val xNorm: Float,
+    val yNorm: Float,
+    val widthNorm: Float = 0.35f,
+    val fontSizeSp: Float = 16f,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false,
+    val colorArgb: Long = 0xFF1A1C1E,
+    val backgroundArgb: Long? = null,
+    val rotationDeg: Float = 0f
+)
+
+@Serializable
+data class PdfSignaturePlacement(
+    val id: String,
+    val pageIndex: Int,
+    val imagePath: String,
+    val xNorm: Float,
+    val yNorm: Float,
+    val widthNorm: Float = 0.28f,
+    val heightNorm: Float = 0.12f
+)
+
+@Serializable
+data class PdfPageStroke(
+    val id: String,
+    val pageIndex: Int,
+    val stroke: DoodlePath
+)
+
+data class AppPreferences(
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val defaultCompression: CompressionTier = CompressionTier.MEDIUM,
+    val defaultPageSize: PageSizePreset = PageSizePreset.FIT_TO_IMAGE,
+    val defaultMargin: PageMarginOption = PageMarginOption.NONE,
+    val defaultReaderScrollMode: ReaderScrollMode = ReaderScrollMode.VERTICAL,
+    val isGridView: Boolean = false,
+    val recentSearches: List<String> = emptyList(),
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO
+)
