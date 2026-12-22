@@ -2,13 +2,15 @@
 
 > **Craft clean PDFs in seconds — 100% offline, zero watermarks.**
 
-[![Download APK](https://img.shields.io/badge/Download-Latest%20APK-2563EB?style=for-the-badge&logo=android&logoColor=white)](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases/latest)
+[![Download APK](https://img.shields.io/badge/Download-APK%20Releases-2563EB?style=for-the-badge&logo=android&logoColor=white)](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases)
 
 ## Download
 
-- **[Download Latest APK from GitHub Releases](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases/latest)**
+- **[Browse All Releases on GitHub](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases)**
+- **[Direct Download: `DeloCraft.apk` (Latest Release)](https://github.com/soubhiksatpathi45-svg/DeloCraft/releases/latest/download/DeloCraft.apk)**
 
-> **Install steps:** Download `DeloCraft-<version>.apk` from the latest release above, open it on your Android device (Android 7.0+), and allow installation from your browser or file manager if prompted.
+> **Install steps:** Download `DeloCraft.apk` from the latest release above, open it on your Android device (Android 7.0+), and allow installation from your browser or file manager if prompted.  
+> *(If no release is published yet, open [Actions → Build & Release APK](https://github.com/soubhiksatpathi45-svg/DeloCraft/actions) and click **Run workflow**, or push a tag like `v1.0.0` to build and publish `DeloCraft.apk` automatically.)*
 
 ## About
 

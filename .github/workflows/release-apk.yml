@@ -83,7 +83,8 @@ jobs:
             exit 1
           fi
           cp "$SRC_APK" "$APK_PATH"
-          ls -lh "$APK_PATH"
+          cp "$SRC_APK" "app/build/outputs/apk/release-artifacts/DeloCraft.apk"
+          ls -lh "app/build/outputs/apk/release-artifacts/"
 
       - name: Create GitHub Release & Attach APK
         uses: softprops/action-gh-release@v2
@@ -93,4 +94,6 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
-          files: ${{ steps.meta.outputs.apk_path }}
+          files: |
+            ${{ steps.meta.outputs.apk_path }}
+            app/build/outputs/apk/release-artifacts/DeloCraft.apk

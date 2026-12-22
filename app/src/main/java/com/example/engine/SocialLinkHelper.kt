@@ -230,11 +230,21 @@ object SocialLinkHelper {
     }
 
     private fun openInBrowser(context: Context, url: String): Boolean {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        val uri = Uri.parse(url)
+        val browsableIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        return tryStartActivity(context, intent)
+        if (tryStartActivity(context, browsableIntent)) return true
+
+        val plainViewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return tryStartActivity(context, plainViewIntent)
     }
 
     private fun tryStartActivity(context: Context, intent: Intent): Boolean {
