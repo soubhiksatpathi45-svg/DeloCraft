@@ -14,6 +14,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -73,42 +74,50 @@ class OfficeConversionEngine(
                     var page = PDPage(PDRectangle.A4)
                     document.addPage(page)
                     pageCount = 1
-                    var cs = PDPageContentStream(document, page)
+                    var cs: PDPageContentStream? = PDPageContentStream(document, page)
                     var cursorY = pageH - margin
 
-                    for (para in paragraphs) {
-                        val isHeading = para.isHeading
-                        val font = if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
-                        val fontSize = if (isHeading) 15f else 11.5f
-                        val lineHeight = fontSize * 1.4f
-                        val lines = wrapText(sanitizeWinAnsi(para.text), font, fontSize, maxWidth)
+                    try {
+                        for (para in paragraphs) {
+                            currentCoroutineContext().ensureActive()
+                            val isHeading = para.isHeading
+                            val font = if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+                            val fontSize = if (isHeading) 15f else 11.5f
+                            val lineHeight = fontSize * 1.4f
+                            val lines = wrapText(sanitizeWinAnsi(para.text), font, fontSize, maxWidth)
 
-                        if (lines.isEmpty()) {
-                            cursorY -= lineHeight * 0.6f
-                            continue
-                        }
-
-                        for (line in lines) {
-                            if (cursorY < margin + lineHeight) {
-                                cs.close()
-                                page = PDPage(PDRectangle.A4)
-                                document.addPage(page)
-                                pageCount++
-                                cs = PDPageContentStream(document, page)
-                                cursorY = pageH - margin
+                            if (lines.isEmpty()) {
+                                cursorY -= lineHeight * 0.6f
+                                continue
                             }
-                            cs.beginText()
-                            cs.setFont(font, fontSize)
-                            cs.setNonStrokingColor(26, 28, 30)
-                            cs.newLineAtOffset(margin, cursorY)
-                            cs.showText(line)
-                            cs.endText()
-                            cursorY -= lineHeight
-                        }
-                        cursorY -= 6f
-                    }
 
-                    cs.close()
+                            for (line in lines) {
+                                currentCoroutineContext().ensureActive()
+                                if (cursorY < margin + lineHeight) {
+                                    cs?.close()
+                                    cs = null
+                                    page = PDPage(PDRectangle.A4)
+                                    document.addPage(page)
+                                    pageCount++
+                                    cs = PDPageContentStream(document, page)
+                                    cursorY = pageH - margin
+                                }
+                                val stream = cs ?: error("Content stream unavailable")
+                                stream.beginText()
+                                stream.setFont(font, fontSize)
+                                stream.setNonStrokingColor(26, 28, 30)
+                                stream.newLineAtOffset(margin, cursorY)
+                                stream.showText(line)
+                                stream.endText()
+                                cursorY -= lineHeight
+                            }
+                            cursorY -= 6f
+                        }
+                        cs?.close()
+                        cs = null
+                    } finally {
+                        cs?.let { stream -> runCatching { stream.close() } }
+                    }
                     document.save(outTemp)
                 }
 
@@ -239,7 +248,7 @@ class OfficeConversionEngine(
                 OfficeExportResult(
                     filePath = path,
                     contentUri = uri,
-                    displayName = "$base.docx",
+                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.docx",
                     fileSizeBytes = size,
                     pageOrSlideCount = pagesText.size,
                     mimeType = mime
@@ -273,14 +282,19 @@ class OfficeConversionEngine(
                                     val w = (page.width * 1.5f).roundToInt().coerceIn(640, slideMaxW)
                                     val h = (page.height * 1.5f).roundToInt().coerceIn(480, slideMaxH)
                                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                    bmp.eraseColor(Color.WHITE)
-                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, if (profile.isBudgetTier) 78 else 85))
-                                    bmp.recycle()
+                                    try {
+                                        bmp.eraseColor(Color.WHITE)
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, if (profile.isBudgetTier) 78 else 85))
+                                    } finally {
+                                        if (!bmp.isRecycled) bmp.recycle()
+                                    }
                                 }
                             }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Throwable) {
                     slideImages.clear()
                 }
@@ -293,19 +307,23 @@ class OfficeConversionEngine(
                             textSize = 28f
                         }
                         for (p in 1..pd.numberOfPages) {
+                            currentCoroutineContext().ensureActive()
                             stripper.startPage = p
                             stripper.endPage = p
                             val lines = stripper.getText(pd).orEmpty().lines().filter { it.isNotBlank() }.take(18)
                             val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
-                            val canvas = android.graphics.Canvas(bmp)
-                            canvas.drawColor(Color.WHITE)
-                            var y = 80f
-                            for (line in lines.ifEmpty { listOf("Page $p") }) {
-                                canvas.drawText(line.take(72), 60f, y, paint)
-                                y += 34f
+                            try {
+                                val canvas = android.graphics.Canvas(bmp)
+                                canvas.drawColor(Color.WHITE)
+                                var y = 80f
+                                for (line in lines.ifEmpty { listOf("Page $p") }) {
+                                    canvas.drawText(line.take(72), 60f, y, paint)
+                                    y += 34f
+                                }
+                                slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, 85))
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
                             }
-                            slideImages.add(imageEngine.compressBitmapToJpegBytes(bmp, 85))
-                            bmp.recycle()
                         }
                     }
                 }
@@ -322,7 +340,7 @@ class OfficeConversionEngine(
                 OfficeExportResult(
                     filePath = path,
                     contentUri = uri,
-                    displayName = "$base.pptx",
+                    displayName = if (!path.startsWith("content://")) File(path).name else "$base.pptx",
                     fileSizeBytes = size,
                     pageOrSlideCount = slideImages.size,
                     mimeType = mime

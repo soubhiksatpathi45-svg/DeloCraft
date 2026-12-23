@@ -13,7 +13,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +35,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -63,18 +65,19 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -127,6 +130,8 @@ import com.example.domain.model.SortOption
 import com.example.ui.components.BottomSection
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.DeloAdaptiveLayout
+import com.example.ui.components.DeloDropdownMenu
+import com.example.ui.components.DeloDropdownMenuItem
 import com.example.ui.components.DeloToolId
 import com.example.ui.components.EmptyDocumentsState
 import com.example.ui.components.FileDetailsDialog
@@ -174,7 +179,8 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val prefs by homeViewModel.preferences.collectAsStateWithLifecycle()
-    val docs by homeViewModel.displayedDocs.collectAsStateWithLifecycle()
+    val rows by homeViewModel.displayedRows.collectAsStateWithLifecycle()
+    val docs = remember(rows) { rows.map { it.doc } }
     val hasDraft by workspaceViewModel.hasSavedDraft.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -245,6 +251,7 @@ fun HomeScreen(
                         currentSection = currentSection,
                         isTv = adaptive.isTelevision,
                         onSelectSection = { section ->
+                            showSortMenu = false
                             currentSection = section
                             if (section == BottomSection.HOME) {
                                 homeViewModel.selectTab(HomeTab.ALL)
@@ -276,7 +283,7 @@ fun HomeScreen(
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
+                                    containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.96f),
                                     titleContentColor = Color.White,
                                     navigationIconContentColor = Color.White,
                                     actionIconContentColor = Color.White
@@ -397,6 +404,7 @@ fun HomeScreen(
                         LiquidGlassBottomBar(
                             currentSection = currentSection,
                             onSelectSection = { section ->
+                                showSortMenu = false
                                 currentSection = section
                                 if (section == BottomSection.HOME) {
                                     homeViewModel.selectTab(HomeTab.ALL)
@@ -597,7 +605,7 @@ fun HomeScreen(
                                 )
                             }
                             SortDropdownMenu(
-                                expanded = showSortMenu,
+                                expanded = showSortMenu && currentSection == BottomSection.HOME,
                                 current = uiState.sortOption,
                                 onSelect = {
                                     homeViewModel.setSortOption(it)
@@ -609,7 +617,7 @@ fun HomeScreen(
                     }
 
                     HomeDocumentList(
-                        docs = docs,
+                        rows = rows,
                         uiState = uiState,
                         adaptive = adaptive,
                         container = container,
@@ -683,7 +691,7 @@ fun HomeScreen(
                     ) { useListView ->
                     if (useListView) {
                         HomeDocumentList(
-                            docs = docs,
+                            rows = rows,
                             uiState = uiState,
                             adaptive = adaptive,
                             container = container,
@@ -695,7 +703,10 @@ fun HomeScreen(
                         )
                     } else {
                         val cols = adaptive.pdfGridColumns
+                        val gridState = rememberLazyGridState()
+                        val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Fixed(cols),
                             contentPadding = PaddingValues(
                                 start = adaptive.overscanHorizontalPadding,
@@ -708,18 +719,19 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(
-                                items = docs,
-                                key = { it.id },
+                                items = rows,
+                                key = { it.doc.id },
                                 contentType = { "pdf_grid_card" }
-                            ) { doc ->
+                            ) { row ->
+                                val doc = row.doc
                                 val isSelected = doc.id in uiState.selectedIds
-                                Box(modifier = Modifier.animateItem(fadeInSpec = DeloMotion.smoothTween(200), fadeOutSpec = DeloMotion.smoothTween(140), placementSpec = DeloMotion.snappySpring())) {
                                 PdfGridItemCard(
-                                    doc = doc,
+                                    row = row,
                                     searchQuery = uiState.searchQuery,
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = isSelected,
                                     renderCache = container.pdfRenderCache,
+                                    isScrollInProgress = isGridScrolling,
                                     onClick = {
                                         if (uiState.isSelectionMode) {
                                             homeViewModel.toggleItemSelected(doc.id)
@@ -733,7 +745,6 @@ fun HomeScreen(
                                     onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
                                     onMoreClick = { overflowDoc = doc }
                                 )
-                                }
                             }
                         }
                     }
@@ -758,7 +769,7 @@ fun HomeScreen(
                     .padding(bottom = 20.dp)
             ) {
                 Text(
-                    text = "Craft a Document",
+                    text = "New PDF",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -766,7 +777,7 @@ fun HomeScreen(
                 FabSheetOption(
                     icon = Icons.Filled.PhotoLibrary,
                     title = "Image to PDF",
-                    subtitle = "Select photos from gallery and arrange pages",
+                    subtitle = "Pick photos and put them in order",
                     tag = "fab_import_gallery",
                     onClick = {
                         showFabSheet = false
@@ -775,8 +786,8 @@ fun HomeScreen(
                 )
                 FabSheetOption(
                     icon = Icons.Filled.CameraAlt,
-                    title = "Smart Scan",
-                    subtitle = "Auto-crop paper documents with single or batch capture",
+                    title = "Scan Document",
+                    subtitle = "Snap one page or scan a whole stack",
                     tag = "fab_scan_camera",
                     onClick = {
                         showFabSheet = false
@@ -786,7 +797,7 @@ fun HomeScreen(
                 FabSheetOption(
                     icon = Icons.Filled.Badge,
                     title = "Scan ID Card",
-                    subtitle = "Capture front & back onto a single printable PDF page",
+                    subtitle = "Put front and back on one page",
                     tag = "fab_scan_id_card",
                     onClick = {
                         showFabSheet = false
@@ -795,8 +806,8 @@ fun HomeScreen(
                 )
                 FabSheetOption(
                     icon = Icons.Filled.Description,
-                    title = "Docx / PPT to PDF",
-                    subtitle = "Convert Word (.docx) or PowerPoint (.pptx) offline",
+                    title = "Word / PPT to PDF",
+                    subtitle = "Turn .docx or .pptx files into PDFs",
                     tag = "fab_office_to_pdf",
                     onClick = {
                         showFabSheet = false
@@ -805,8 +816,8 @@ fun HomeScreen(
                 )
                 FabSheetOption(
                     icon = Icons.Filled.FolderOpen,
-                    title = "Import PDF from Storage",
-                    subtitle = "Pick any PDF via Android Document Picker",
+                    title = "Open PDF from Files",
+                    subtitle = "Choose a PDF stored on your phone",
                     tag = "fab_open_saf_pdf",
                     onClick = {
                         showFabSheet = false
@@ -994,10 +1005,9 @@ private fun HomeQuickToolsGrid(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeDocumentList(
-    docs: List<PdfDocument>,
+    rows: List<PdfListRowModel>,
     uiState: HomeUiState,
     adaptive: DeloAdaptiveLayout,
     container: AppContainer,
@@ -1007,30 +1017,33 @@ private fun HomeDocumentList(
     onNavigateToReader: (Long) -> Unit,
     onOverflowClick: (PdfDocument) -> Unit
 ) {
-    if (docs.isEmpty()) {
+    if (rows.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val emptyTitle = when {
-                uiState.searchQuery.isNotBlank() -> "No matching PDFs"
-                uiState.selectedTab == HomeTab.FAVORITES -> "No Favorite PDFs"
-                uiState.selectedTab == HomeTab.RECENT -> "No Recent PDFs"
-                uiState.selectedTab == HomeTab.CREATED -> "Craft Your First PDF"
-                else -> "No PDFs Found Yet"
+                uiState.searchQuery.isNotBlank() -> "No matches"
+                uiState.selectedTab == HomeTab.FAVORITES -> "No favorites yet"
+                uiState.selectedTab == HomeTab.RECENT -> "Nothing opened yet"
+                uiState.selectedTab == HomeTab.CREATED -> "No PDFs created yet"
+                else -> "No PDFs here yet"
             }
             val emptySubtitle = when {
-                uiState.searchQuery.isNotBlank() -> "Try a different filename keyword."
-                else -> "Import images from your gallery, scan paper documents, or open a PDF from device storage."
+                uiState.searchQuery.isNotBlank() -> "Try a different search word."
+                else -> "Pick photos, scan a page, or open a PDF from your phone."
             }
             EmptyDocumentsState(
                 title = emptyTitle,
                 subtitle = emptySubtitle,
-                primaryActionLabel = "Import Images",
+                primaryActionLabel = "Pick Photos",
                 onPrimaryAction = onNavigateToGallery,
-                secondaryActionLabel = "Import PDF",
+                secondaryActionLabel = "Open PDF",
                 onSecondaryAction = onOpenSafPicker
             )
         }
     } else if (adaptive.pdfListColumns > 1) {
+        val gridState = rememberLazyGridState()
+        val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(adaptive.pdfListColumns),
             contentPadding = PaddingValues(
                 start = adaptive.overscanHorizontalPadding,
@@ -1043,44 +1056,43 @@ private fun HomeDocumentList(
             modifier = Modifier.fillMaxSize()
         ) {
             items(
-                items = docs,
-                key = { it.id },
+                items = rows,
+                key = { it.doc.id },
                 contentType = { "pdf_list_card" }
-            ) { doc ->
+            ) { row ->
+                val doc = row.doc
                 val isSelected = doc.id in uiState.selectedIds
-                Box(
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = DeloMotion.smoothTween(200),
-                        fadeOutSpec = DeloMotion.smoothTween(140),
-                        placementSpec = DeloMotion.snappySpring()
-                    )
-                ) {
-                    PdfListItemCard(
-                        doc = doc,
-                        searchQuery = uiState.searchQuery,
-                        isSelectionMode = uiState.isSelectionMode,
-                        isSelected = isSelected,
-                        renderCache = container.pdfRenderCache,
-                        onClick = {
-                            if (uiState.isSelectionMode) {
-                                homeViewModel.toggleItemSelected(doc.id)
-                            } else {
-                                if (uiState.searchQuery.isNotBlank()) {
-                                    homeViewModel.commitRecentSearch(uiState.searchQuery)
-                                }
-                                onNavigateToReader(doc.id)
+                PdfListItemCard(
+                    doc = doc,
+                    searchQuery = uiState.searchQuery,
+                    isSelectionMode = uiState.isSelectionMode,
+                    isSelected = isSelected,
+                    renderCache = container.pdfRenderCache,
+                    metaText = row.metaText,
+                    pageBadgeText = row.pageBadgeText,
+                    isScrollInProgress = isGridScrolling,
+                    onClick = {
+                        if (uiState.isSelectionMode) {
+                            homeViewModel.toggleItemSelected(doc.id)
+                        } else {
+                            if (uiState.searchQuery.isNotBlank()) {
+                                homeViewModel.commitRecentSearch(uiState.searchQuery)
                             }
-                        },
-                        onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                        onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
-                        onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
-                        onMoreClick = { onOverflowClick(doc) }
-                    )
-                }
+                            onNavigateToReader(doc.id)
+                        }
+                    },
+                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
+                    onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
+                    onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
+                    onMoreClick = { onOverflowClick(doc) }
+                )
             }
         }
     } else {
+        val listState = rememberLazyListState()
+        val isListScrolling = remember(listState) { { listState.isScrollInProgress } }
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(
                 start = adaptive.overscanHorizontalPadding,
                 end = adaptive.overscanHorizontalPadding,
@@ -1091,73 +1103,75 @@ private fun HomeDocumentList(
             modifier = Modifier.fillMaxSize()
         ) {
             items(
-                items = docs,
-                key = { it.id },
+                items = rows,
+                key = { it.doc.id },
                 contentType = { "pdf_list_card" }
-            ) { doc ->
+            ) { row ->
+                val doc = row.doc
                 val isSelected = doc.id in uiState.selectedIds
-                Box(
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = DeloMotion.smoothTween(200),
-                        fadeOutSpec = DeloMotion.smoothTween(140),
-                        placementSpec = DeloMotion.snappySpring()
-                    )
-                ) {
-                    PdfListItemCard(
-                        doc = doc,
-                        searchQuery = uiState.searchQuery,
-                        isSelectionMode = uiState.isSelectionMode,
-                        isSelected = isSelected,
-                        renderCache = container.pdfRenderCache,
-                        onClick = {
-                            if (uiState.isSelectionMode) {
-                                homeViewModel.toggleItemSelected(doc.id)
-                            } else {
-                                if (uiState.searchQuery.isNotBlank()) {
-                                    homeViewModel.commitRecentSearch(uiState.searchQuery)
-                                }
-                                onNavigateToReader(doc.id)
+                PdfListItemCard(
+                    doc = doc,
+                    searchQuery = uiState.searchQuery,
+                    isSelectionMode = uiState.isSelectionMode,
+                    isSelected = isSelected,
+                    renderCache = container.pdfRenderCache,
+                    metaText = row.metaText,
+                    pageBadgeText = row.pageBadgeText,
+                    isScrollInProgress = isListScrolling,
+                    onClick = {
+                        if (uiState.isSelectionMode) {
+                            homeViewModel.toggleItemSelected(doc.id)
+                        } else {
+                            if (uiState.searchQuery.isNotBlank()) {
+                                homeViewModel.commitRecentSearch(uiState.searchQuery)
                             }
-                        },
-                        onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                        onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
-                        onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
-                        onMoreClick = { onOverflowClick(doc) }
-                    )
-                }
+                            onNavigateToReader(doc.id)
+                        }
+                    },
+                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
+                    onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
+                    onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
+                    onMoreClick = { onOverflowClick(doc) }
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PdfGridItemCard(
-    doc: PdfDocument,
+    row: PdfListRowModel,
     searchQuery: String,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     renderCache: com.example.engine.PdfRenderCache,
+    isScrollInProgress: () -> Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMoreClick: () -> Unit
 ) {
+    val doc = row.doc
     LiquidGlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         accentBorderColor = if (isSelected) MaterialTheme.colorScheme.secondary else null,
-        selected = isSelected
+        selected = isSelected,
+        onClick = onClick,
+        onLongClick = onLongClick
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Box {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.75f)
+            ) {
                 PdfThumbnailBox(
                     doc = doc,
                     renderCache = renderCache,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.75f)
+                    thumbWidthPx = 160,
+                    thumbHeightPx = 213,
+                    isScrollInProgress = isScrollInProgress,
+                    modifier = Modifier.fillMaxSize()
                 )
                 if (isSelectionMode) {
                     Icon(
@@ -1186,9 +1200,11 @@ private fun PdfGridItemCard(
                 }
             }
             Text(
-                text = "${StorageHelper.formatFileSize(doc.fileSizeBytes)} • ${if (doc.pageCount > 0) "${doc.pageCount}p" else "Locked"}",
+                text = row.gridMetaText,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1244,26 +1260,27 @@ private fun SortDropdownMenu(
     onSelect: (SortOption) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val options = listOf(
-        "Modified (Newest)" to SortOption(SortField.MODIFIED_DATE, SortDirection.DESCENDING),
-        "Modified (Oldest)" to SortOption(SortField.MODIFIED_DATE, SortDirection.ASCENDING),
-        "Created (Newest)" to SortOption(SortField.CREATED_DATE, SortDirection.DESCENDING),
-        "Created (Oldest)" to SortOption(SortField.CREATED_DATE, SortDirection.ASCENDING),
-        "Name (A → Z)" to SortOption(SortField.NAME, SortDirection.ASCENDING),
-        "Name (Z → A)" to SortOption(SortField.NAME, SortDirection.DESCENDING),
-        "Size (Largest)" to SortOption(SortField.FILE_SIZE, SortDirection.DESCENDING),
-        "Size (Smallest)" to SortOption(SortField.FILE_SIZE, SortDirection.ASCENDING)
-    )
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        options.forEach { (label, opt) ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = label,
-                        fontWeight = if (opt == current) FontWeight.Bold else FontWeight.Normal,
-                        color = if (opt == current) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
-                    )
-                },
+    val options = remember {
+        listOf(
+            Triple("Modified (Newest)", SortOption(SortField.MODIFIED_DATE, SortDirection.DESCENDING), Icons.Filled.Schedule),
+            Triple("Modified (Oldest)", SortOption(SortField.MODIFIED_DATE, SortDirection.ASCENDING), Icons.Filled.Schedule),
+            Triple("Created (Newest)", SortOption(SortField.CREATED_DATE, SortDirection.DESCENDING), Icons.Filled.CalendarToday),
+            Triple("Created (Oldest)", SortOption(SortField.CREATED_DATE, SortDirection.ASCENDING), Icons.Filled.CalendarToday),
+            Triple("Name (A → Z)", SortOption(SortField.NAME, SortDirection.ASCENDING), Icons.Filled.SortByAlpha),
+            Triple("Name (Z → A)", SortOption(SortField.NAME, SortDirection.DESCENDING), Icons.Filled.SortByAlpha),
+            Triple("Size (Largest)", SortOption(SortField.FILE_SIZE, SortDirection.DESCENDING), Icons.Filled.Storage),
+            Triple("Size (Smallest)", SortOption(SortField.FILE_SIZE, SortDirection.ASCENDING), Icons.Filled.Storage)
+        )
+    }
+    DeloDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        options.forEach { (label, opt, icon) ->
+            DeloDropdownMenuItem(
+                text = label,
+                selected = opt == current,
+                leadingIcon = icon,
                 onClick = { onSelect(opt) }
             )
         }

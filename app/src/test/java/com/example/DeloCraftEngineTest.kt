@@ -27,6 +27,7 @@ import com.example.engine.PdfRenderCache
 import com.example.engine.SocialLinkHelper
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -840,5 +841,60 @@ class DeloCraftEngineTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `open source notice strings and preferences defaults are valid`() = runTest {
+        assertEquals("Open source", context.getString(com.example.R.string.open_source_title))
+        assertEquals(
+            "https://github.com/soubhiksatpathi45-svg/DeloCraft",
+            context.getString(com.example.R.string.open_source_repo_url)
+        )
+        assertTrue(context.getString(com.example.R.string.open_source_body).contains("open source", ignoreCase = true))
+
+        val prefsRepo = com.example.data.local.PreferencesRepository(context)
+        val initial = prefsRepo.preferences.first()
+        assertEquals(com.example.domain.model.ThemeMode.DARK, initial.themeMode)
+        assertEquals(CompressionTier.MEDIUM, initial.defaultCompression)
+        assertEquals(com.example.domain.model.PerformanceMode.AUTO, initial.performanceMode)
+    }
+
+    @Test
+    fun `version name is 2_1_7 and parsePageRanges handles out-of-bounds safely`() = runTest {
+        assertEquals("2.1.7", BuildConfig.VERSION_NAME)
+        assertEquals(
+            "DeloCraft v2.1.7",
+            context.getString(com.example.R.string.app_version_label, BuildConfig.VERSION_NAME)
+        )
+
+        assertTrue(PdfEditorEngine.parsePageRanges("1-3", 0).isEmpty())
+        assertTrue(PdfEditorEngine.parsePageRanges("10-12", 5).isEmpty())
+        assertTrue(PdfEditorEngine.parsePageRanges("-5--1", 5).isEmpty())
+        assertEquals(listOf(2, 3, 4), PdfEditorEngine.parsePageRanges("4-2, 10-12", 5))
+        assertEquals(listOf(1, 2, 5), PdfEditorEngine.parsePageRanges("0-2, 5-9", 5))
+
+        val pdfFile = File(storageHelper.tempDir, "Export_Empty_Test.pdf")
+        PDDocument().use { pd ->
+            pd.addPage(com.tom_roush.pdfbox.pdmodel.PDPage())
+            pd.save(pdfFile)
+        }
+        val doc = PdfDocument(
+            id = 99L,
+            filePath = pdfFile.absolutePath,
+            contentUri = null,
+            displayName = pdfFile.name,
+            fileSizeBytes = pdfFile.length(),
+            pageCount = 1,
+            createdAt = 0L,
+            modifiedAt = 0L,
+            lastOpenedAt = 0L,
+            lastReadPage = 0,
+            isFavorite = false,
+            isPasswordProtected = false,
+            isCreatedByApp = true
+        )
+        val emptyExport = editorEngine.exportPdfToImages(doc, asPng = false, pageIndices = emptyList())
+        assertTrue("Expected empty page export to fail cleanly", emptyExport.isFailure)
+        pdfFile.delete()
     }
 }

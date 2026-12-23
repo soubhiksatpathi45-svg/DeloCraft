@@ -1,10 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,11 +50,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -74,7 +75,7 @@ import com.example.R
 import com.example.data.local.StorageHelper
 import com.example.domain.model.PdfDocument
 import com.example.engine.PdfRenderCache
-import com.example.ui.theme.LocalReducedGlassEffects
+import com.example.ui.theme.LocalDeloDarkTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -84,41 +85,66 @@ fun PdfThumbnailBox(
     renderCache: PdfRenderCache,
     modifier: Modifier = Modifier,
     pageIndex: Int = 0,
-    showPdfCornerTag: Boolean = true
+    showPdfCornerTag: Boolean = true,
+    thumbWidthPx: Int = PdfRenderCache.LIST_THUMB_WIDTH_PX,
+    thumbHeightPx: Int = PdfRenderCache.LIST_THUMB_HEIGHT_PX,
+    isScrollInProgress: () -> Boolean = { false }
 ) {
-    var bitmap by remember(doc.filePath, doc.modifiedAt, pageIndex) { mutableStateOf<Bitmap?>(null) }
-    var loaded by remember(doc.filePath, doc.modifiedAt, pageIndex) { mutableStateOf(false) }
-    val reducedEffects = LocalReducedGlassEffects.current
-
-    LaunchedEffect(doc.filePath, doc.modifiedAt, pageIndex) {
-        loaded = false
-        bitmap = if (!doc.isPasswordProtected) {
-            renderCache.renderThumbnail(
-                doc.contentUri ?: doc.filePath,
-                pageIndex,
-                renderCache.performanceProfile.thumbnailWidthPx
+    val cacheKeyPath = doc.contentUri ?: doc.filePath
+    val initialThumb = remember(cacheKeyPath, doc.modifiedAt, doc.fileSizeBytes, pageIndex, thumbWidthPx, thumbHeightPx) {
+        if (!doc.isPasswordProtected) {
+            renderCache.getCachedThumbnail(
+                pathOrUri = cacheKeyPath,
+                pageIndex = pageIndex,
+                targetWidthPx = thumbWidthPx,
+                lastModified = doc.modifiedAt,
+                fileSizeBytes = doc.fileSizeBytes,
+                targetHeightPx = thumbHeightPx
             )
         } else null
-        loaded = true
+    }
+    var bitmap by remember(cacheKeyPath, doc.modifiedAt, doc.fileSizeBytes, pageIndex, thumbWidthPx, thumbHeightPx) {
+        mutableStateOf(initialThumb)
+    }
+    var loaded by remember(cacheKeyPath, doc.modifiedAt, doc.fileSizeBytes, pageIndex, thumbWidthPx, thumbHeightPx) {
+        mutableStateOf(doc.isPasswordProtected || initialThumb != null)
+    }
+    // L1 memory hits render instantly at alpha 1f with zero flicker or crossfade.
+    // Only async loads (L2 disk decode or fresh PdfRenderer render) do a short fade-in.
+    val imageAlpha = remember(cacheKeyPath, doc.modifiedAt, doc.fileSizeBytes, pageIndex, thumbWidthPx, thumbHeightPx) {
+        Animatable(if (initialThumb != null) 1f else 0f)
     }
 
-    val shimmerAlpha = if (!loaded && !reducedEffects) {
-        val shimmerTransition = rememberInfiniteTransition(label = "thumb_shimmer")
-        shimmerTransition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 0.65f,
-            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-            label = "alpha"
-        ).value
-    } else {
-        0.35f
+    LaunchedEffect(cacheKeyPath, doc.modifiedAt, doc.fileSizeBytes, pageIndex, thumbWidthPx, thumbHeightPx) {
+        if (loaded) return@LaunchedEffect
+        // Defer uncached disk/PDF work until active fling scroll settles.
+        while (isScrollInProgress()) {
+            snapshotFlow { isScrollInProgress() }.first { !it }
+            delay(70L)
+        }
+        val result = renderCache.renderThumbnail(
+            pathOrUri = cacheKeyPath,
+            pageIndex = pageIndex,
+            targetWidthPx = thumbWidthPx,
+            lastModified = doc.modifiedAt,
+            fileSizeBytes = doc.fileSizeBytes,
+            targetHeightPx = thumbHeightPx
+        )
+        bitmap = result
+        loaded = true
+        if (result != null) {
+            imageAlpha.animateTo(1f, animationSpec = tween(durationMillis = 150))
+        }
     }
+
+    val isDark = LocalDeloDarkTheme.current
+    val thumbBorderColor = if (isDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outlineVariant
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+            .border(1.dp, thumbBorderColor, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
         val bmp = bitmap
@@ -126,14 +152,17 @@ fun PdfThumbnailBox(
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Preview of ${doc.displayName}",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = imageAlpha.value },
                 contentScale = ContentScale.Crop
             )
         } else if (!loaded) {
+            // Static lightweight placeholder avoids spawning per-card infinite animations during fast fling
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = shimmerAlpha))
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             )
         } else {
             Icon(
@@ -200,29 +229,31 @@ fun HighlightedFilename(
     }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.primary
-    val annotated = buildAnnotatedString {
-        var startIndex = 0
-        val lowerText = text.lowercase()
-        val lowerQuery = query.lowercase().trim()
-        while (true) {
-            val found = lowerText.indexOf(lowerQuery, startIndex)
-            if (found < 0) {
-                append(text.substring(startIndex))
-                break
+    val annotated = remember(text, query, highlightBg, highlightFg) {
+        buildAnnotatedString {
+            var startIndex = 0
+            val lowerText = text.lowercase()
+            val lowerQuery = query.lowercase().trim()
+            while (true) {
+                val found = lowerText.indexOf(lowerQuery, startIndex)
+                if (found < 0) {
+                    append(text.substring(startIndex))
+                    break
+                }
+                if (found > startIndex) {
+                    append(text.substring(startIndex, found))
+                }
+                withStyle(
+                    SpanStyle(
+                        background = highlightBg,
+                        color = highlightFg,
+                        fontWeight = FontWeight.Bold
+                    )
+                ) {
+                    append(text.substring(found, found + lowerQuery.length))
+                }
+                startIndex = found + lowerQuery.length
             }
-            if (found > startIndex) {
-                append(text.substring(startIndex, found))
-            }
-            withStyle(
-                SpanStyle(
-                    background = highlightBg,
-                    color = highlightFg,
-                    fontWeight = FontWeight.Bold
-                )
-            ) {
-                append(text.substring(found, found + lowerQuery.length))
-            }
-            startIndex = found + lowerQuery.length
         }
     }
     Text(
@@ -235,6 +266,11 @@ fun HighlightedFilename(
     )
 }
 
+private val SharedCompactDateFmt = object : ThreadLocal<java.text.SimpleDateFormat>() {
+    override fun initialValue(): java.text.SimpleDateFormat =
+        java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.US)
+}
+
 @Composable
 fun PdfListItemCard(
     doc: PdfDocument,
@@ -245,17 +281,20 @@ fun PdfListItemCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onShareClick: () -> Unit = {},
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShareClick: () -> Unit = {},
+    metaText: String? = null,
+    pageBadgeText: String? = null,
+    isScrollInProgress: () -> Boolean = { false }
 ) {
-    val compactDateFmt = remember { java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.US) }
     LiquidGlassCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         accentBorderColor = if (isSelected) MaterialTheme.colorScheme.secondary else null,
         selected = isSelected,
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier
@@ -263,11 +302,14 @@ fun PdfListItemCard(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box {
+            Box(modifier = Modifier.size(width = 58.dp, height = 74.dp)) {
                 PdfThumbnailBox(
                     doc = doc,
                     renderCache = renderCache,
-                    modifier = Modifier.size(width = 58.dp, height = 74.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    thumbWidthPx = PdfRenderCache.LIST_THUMB_WIDTH_PX,
+                    thumbHeightPx = PdfRenderCache.LIST_THUMB_HEIGHT_PX,
+                    isScrollInProgress = isScrollInProgress
                 )
                 if (isSelectionMode) {
                     Icon(
@@ -294,10 +336,11 @@ fun PdfListItemCard(
                         HighlightedFilename(text = doc.displayName, query = searchQuery)
                     }
                     if (doc.isFavorite) {
+                        val isDark = LocalDeloDarkTheme.current
                         Icon(
                             imageVector = Icons.Filled.Star,
                             contentDescription = "Favorite",
-                            tint = Color(0xFFF59E0B),
+                            tint = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -312,19 +355,20 @@ fun PdfListItemCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = if (doc.pageCount > 0) "${doc.pageCount}" else "Lock",
+                            text = pageBadgeText ?: if (doc.pageCount > 0) "${doc.pageCount}" else "Lock",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
-                    val dateStr = remember(doc.modifiedAt) {
-                        compactDateFmt.format(Date(doc.modifiedAt))
+                    val metaStr = metaText ?: remember(doc.modifiedAt, doc.fileSizeBytes) {
+                        val dateStr = SharedCompactDateFmt.get()?.format(Date(doc.modifiedAt)).orEmpty()
+                        val sizeStr = StorageHelper.formatFileSize(doc.fileSizeBytes)
+                        "$dateStr   $sizeStr"
                     }
-                    val sizeStr = StorageHelper.formatFileSize(doc.fileSizeBytes)
                     Text(
-                        text = "$dateStr   $sizeStr",
+                        text = metaStr,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -367,9 +411,9 @@ fun EmptyDocumentsState(
     subtitle: String,
     primaryActionLabel: String,
     onPrimaryAction: () -> Unit,
+    modifier: Modifier = Modifier,
     secondaryActionLabel: String? = null,
-    onSecondaryAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier

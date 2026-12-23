@@ -171,14 +171,16 @@ class ImageProcessingEngine(private val context: Context) {
         val needsFilter = editConfig.filter != DocumentFilter.ORIGINAL ||
             editConfig.brightness != 0f ||
             editConfig.contrast != 1f ||
-            editConfig.saturation != 1f
+            editConfig.saturation != 1f ||
+            editConfig.details > 0.01f
         if (needsFilter) {
             val filtered = applyDocumentFilter(
                 source = current,
                 filter = editConfig.filter,
                 brightness = editConfig.brightness,
                 contrast = editConfig.contrast,
-                saturation = editConfig.saturation
+                saturation = editConfig.saturation,
+                details = editConfig.details
             )
             if (filtered !== current) current.recycle()
             current = filtered
@@ -188,10 +190,16 @@ class ImageProcessingEngine(private val context: Context) {
         if (editConfig.doodles.isNotEmpty()) {
             val mutable = if (current.isMutable) current else {
                 val copy = current.copy(Bitmap.Config.ARGB_8888, true)
-                current.recycle()
-                copy
+                if (copy != null) {
+                    current.recycle()
+                    copy
+                } else {
+                    current
+                }
             }
-            drawDoodlesOnBitmap(mutable, editConfig.doodles)
+            if (mutable.isMutable) {
+                drawDoodlesOnBitmap(mutable, editConfig.doodles)
+            }
             current = mutable
         }
 
@@ -208,7 +216,7 @@ class ImageProcessingEngine(private val context: Context) {
         includeCropAndPerspective: Boolean = true,
         includeDoodles: Boolean = true
     ): Bitmap {
-        var current = base.copy(Bitmap.Config.ARGB_8888, true)
+        var current = base.copy(Bitmap.Config.ARGB_8888, true) ?: return base
 
         if (includeCropAndPerspective) {
             val corners = editConfig.perspectiveCorners
@@ -258,14 +266,16 @@ class ImageProcessingEngine(private val context: Context) {
         val needsFilter = editConfig.filter != DocumentFilter.ORIGINAL ||
             editConfig.brightness != 0f ||
             editConfig.contrast != 1f ||
-            editConfig.saturation != 1f
+            editConfig.saturation != 1f ||
+            editConfig.details > 0.01f
         if (needsFilter) {
             val filtered = applyDocumentFilter(
                 source = current,
                 filter = editConfig.filter,
                 brightness = editConfig.brightness,
                 contrast = editConfig.contrast,
-                saturation = editConfig.saturation
+                saturation = editConfig.saturation,
+                details = editConfig.details
             )
             if (filtered !== current) current.recycle()
             current = filtered
@@ -274,10 +284,16 @@ class ImageProcessingEngine(private val context: Context) {
         if (includeDoodles && editConfig.doodles.isNotEmpty()) {
             val mutable = if (current.isMutable) current else {
                 val copy = current.copy(Bitmap.Config.ARGB_8888, true)
-                current.recycle()
-                copy
+                if (copy != null) {
+                    current.recycle()
+                    copy
+                } else {
+                    current
+                }
             }
-            drawDoodlesOnBitmap(mutable, editConfig.doodles)
+            if (mutable.isMutable) {
+                drawDoodlesOnBitmap(mutable, editConfig.doodles)
+            }
             current = mutable
         }
 
@@ -531,15 +547,39 @@ class ImageProcessingEngine(private val context: Context) {
         filter: DocumentFilter,
         brightness: Float = 0f,
         contrast: Float = 1f,
-        saturation: Float = 1f
+        saturation: Float = 1f,
+        details: Float = 0f
     ): ColorMatrix {
         val cm = ColorMatrix()
 
         when (filter) {
             DocumentFilter.ORIGINAL -> Unit
+            DocumentFilter.DOCS -> {
+                // Crisp paper brightening + clean dark text legibility
+                cm.postConcat(contrastBrightnessMatrix(1.42f, 22f))
+                val sat = ColorMatrix().apply { setSaturation(0.35f) }
+                cm.postConcat(sat)
+            }
+            DocumentFilter.IMAGE -> {
+                // Balanced vivid photo rendering
+                cm.postConcat(contrastBrightnessMatrix(1.12f, 8f))
+                val sat = ColorMatrix().apply { setSaturation(1.22f) }
+                cm.postConcat(sat)
+            }
+            DocumentFilter.SUPER -> {
+                // High-contrast clean white background with punchy ink
+                cm.postConcat(contrastBrightnessMatrix(1.78f, 34f))
+                val sat = ColorMatrix().apply { setSaturation(0.75f) }
+                cm.postConcat(sat)
+            }
             DocumentFilter.AUTO_ENHANCE -> {
-                cm.postConcat(contrastBrightnessMatrix(1.22f, 12f))
+                cm.postConcat(contrastBrightnessMatrix(1.24f, 14f))
                 val sat = ColorMatrix().apply { setSaturation(1.15f) }
+                cm.postConcat(sat)
+            }
+            DocumentFilter.ENHANCE2 -> {
+                cm.postConcat(contrastBrightnessMatrix(1.48f, 26f))
+                val sat = ColorMatrix().apply { setSaturation(1.28f) }
                 cm.postConcat(sat)
             }
             DocumentFilter.MAGIC_COLOR -> {
@@ -550,12 +590,31 @@ class ImageProcessingEngine(private val context: Context) {
             DocumentFilter.GRAYSCALE -> {
                 val sat = ColorMatrix().apply { setSaturation(0f) }
                 cm.postConcat(sat)
-                cm.postConcat(contrastBrightnessMatrix(1.15f, 6f))
+                cm.postConcat(contrastBrightnessMatrix(1.16f, 8f))
             }
             DocumentFilter.CRISP_BW -> {
                 val sat = ColorMatrix().apply { setSaturation(0f) }
                 cm.postConcat(sat)
-                cm.postConcat(contrastBrightnessMatrix(2.2f, -120f))
+                cm.postConcat(contrastBrightnessMatrix(2.35f, -110f))
+            }
+            DocumentFilter.BW2 -> {
+                val sat = ColorMatrix().apply { setSaturation(0f) }
+                cm.postConcat(sat)
+                cm.postConcat(contrastBrightnessMatrix(1.75f, -36f))
+            }
+            DocumentFilter.INVERT -> {
+                val sat = ColorMatrix().apply { setSaturation(0.15f) }
+                cm.postConcat(sat)
+                cm.postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            -1.08f, 0f, 0f, 0f, 258f,
+                            0f, -1.08f, 0f, 0f, 262f,
+                            0f, 0f, -1.05f, 0f, 268f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
             }
             DocumentFilter.LIGHTEN -> {
                 cm.postConcat(contrastBrightnessMatrix(1.18f, 38f))
@@ -566,8 +625,9 @@ class ImageProcessingEngine(private val context: Context) {
             val userSat = ColorMatrix().apply { setSaturation(saturation) }
             cm.postConcat(userSat)
         }
-        if (contrast != 1f || brightness != 0f) {
-            cm.postConcat(contrastBrightnessMatrix(contrast, brightness * 255f))
+        val effectiveContrast = if (details > 0f) contrast * (1f + details.coerceIn(0f, 1f) * 0.28f) else contrast
+        if (effectiveContrast != 1f || brightness != 0f) {
+            cm.postConcat(contrastBrightnessMatrix(effectiveContrast, brightness * 255f))
         }
         return cm
     }
@@ -577,16 +637,66 @@ class ImageProcessingEngine(private val context: Context) {
         filter: DocumentFilter,
         brightness: Float = 0f,
         contrast: Float = 1f,
-        saturation: Float = 1f
+        saturation: Float = 1f,
+        details: Float = 0f
     ): Bitmap {
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val cm = composeDocumentColorMatrix(filter, brightness, contrast, saturation)
+        val cm = composeDocumentColorMatrix(filter, brightness, contrast, saturation, details = 0f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(cm)
         }
         canvas.drawBitmap(source, 0f, 0f, paint)
-        return out
+        return if (details > 0.02f) {
+            val sharpened = applySharpen(out, details.coerceIn(0f, 1f))
+            if (sharpened !== out) out.recycle()
+            sharpened
+        } else {
+            out
+        }
+    }
+
+    private fun applySharpen(source: Bitmap, amount: Float): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 3 || h < 3 || amount <= 0.02f) return source
+        return try {
+            val pixels = IntArray(w * h)
+            val outPixels = IntArray(w * h)
+            source.getPixels(pixels, 0, w, 0, 0, w, h)
+            System.arraycopy(pixels, 0, outPixels, 0, pixels.size)
+            val k = amount * 0.72f
+            val centerW = 1f + 4f * k
+            for (y in 1 until h - 1) {
+                val rowOffset = y * w
+                for (x in 1 until w - 1) {
+                    val idx = rowOffset + x
+                    val c = pixels[idx]
+                    val l = pixels[idx - 1]
+                    val r = pixels[idx + 1]
+                    val u = pixels[idx - w]
+                    val d = pixels[idx + w]
+
+                    val cr = (c ushr 16) and 0xFF
+                    val cg = (c ushr 8) and 0xFF
+                    val cb = c and 0xFF
+
+                    val nr = (cr * centerW - (((l ushr 16) and 0xFF) + ((r ushr 16) and 0xFF) + ((u ushr 16) and 0xFF) + ((d ushr 16) and 0xFF)) * k)
+                        .roundToInt().coerceIn(0, 255)
+                    val ng = (cg * centerW - (((l ushr 8) and 0xFF) + ((r ushr 8) and 0xFF) + ((u ushr 8) and 0xFF) + ((d ushr 8) and 0xFF)) * k)
+                        .roundToInt().coerceIn(0, 255)
+                    val nb = (cb * centerW - ((l and 0xFF) + (r and 0xFF) + (u and 0xFF) + (d and 0xFF)) * k)
+                        .roundToInt().coerceIn(0, 255)
+
+                    outPixels[idx] = (c and -0x1000000) or (nr shl 16) or (ng shl 8) or nb
+                }
+            }
+            val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            result.setPixels(outPixels, 0, w, 0, 0, w, h)
+            result
+        } catch (_: OutOfMemoryError) {
+            source
+        }
     }
 
     fun drawDoodlesOnBitmap(target: Bitmap, doodles: List<DoodlePath>) {

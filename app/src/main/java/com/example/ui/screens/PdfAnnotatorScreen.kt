@@ -60,6 +60,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,6 +79,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -114,6 +116,8 @@ import com.example.domain.model.PdfSignaturePlacement
 import com.example.domain.model.PdfTextAnnotation
 import com.example.domain.model.SavedSignature
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.theme.DeloSapphireInk
+import com.example.ui.theme.LocalDeloDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,8 +185,8 @@ fun PdfAnnotatorScreen(
         }
         mutableStateOf(parsed ?: AnnotatorTool.PEN)
     }
-    var penColor by remember { mutableStateOf(0xFFE53935L) }
-    var highlightColor by remember { mutableStateOf(0xFFFFEB3BL) }
+    var penColor by remember { mutableLongStateOf(0xFFE53935L) }
+    var highlightColor by remember { mutableLongStateOf(0xFFFFEB3BL) }
     var strokeWidthNorm by remember { mutableFloatStateOf(0.008f) }
     var penOpacity by remember { mutableFloatStateOf(1f) }
 
@@ -215,7 +219,11 @@ fun PdfAnnotatorScreen(
     }
 
     LaunchedEffect(documentId) {
-        val loaded = container.pdfRepository.getById(documentId) ?: return@LaunchedEffect
+        val loaded = container.pdfRepository.getById(documentId)
+        if (loaded == null) {
+            onBack()
+            return@LaunchedEffect
+        }
         doc = loaded
         currentPage = loaded.lastReadPage.coerceIn(0, (loaded.pageCount - 1).coerceAtLeast(0))
         if (loaded.isPasswordProtected) {
@@ -308,6 +316,7 @@ fun PdfAnnotatorScreen(
     }
 
     fun saveAnnotations(saveAsCopy: Boolean) {
+        if (isSaving) return
         val targetDoc = doc ?: return
         isSaving = true
         scope.launch {
@@ -351,39 +360,54 @@ fun PdfAnnotatorScreen(
         }
     }
 
+    val isDark = LocalDeloDarkTheme.current
+    val canvasDesk = if (isDark) Color(0xFF121519) else Color(0xFFE0E6F0)
+    val chromeBg = if (isDark) Color(0xFF1E242B) else Color.White
+    val chromeFg = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val chromeMuted = if (isDark) Color(0xFF9AA0A6) else MaterialTheme.colorScheme.onSurfaceVariant
+    val activeSwatchRing = if (isDark) Color.White else DeloSapphireInk
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = Color(0xFF121519),
+        containerColor = canvasDesk,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = "Annotate  ${if (pageCount > 0) "${currentPage + 1}/$pageCount" else ""}",
-                        color = Color.White,
+                        color = chromeFg,
                         style = MaterialTheme.typography.titleMedium
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = chromeFg)
                     }
                 },
                 actions = {
                     IconButton(onClick = { performUndo() }, enabled = undoStack.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", tint = Color.White)
+                        Icon(
+                            Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = "Undo",
+                            tint = if (undoStack.isNotEmpty()) chromeFg else chromeMuted.copy(alpha = 0.45f)
+                        )
                     }
                     IconButton(onClick = { performRedo() }, enabled = redoStack.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", tint = Color.White)
+                        Icon(
+                            Icons.AutoMirrored.Filled.Redo,
+                            contentDescription = "Redo",
+                            tint = if (redoStack.isNotEmpty()) chromeFg else chromeMuted.copy(alpha = 0.45f)
+                        )
                     }
                     IconButton(
                         onClick = { showSaveDialog = true },
                         modifier = Modifier.testTag("annotator_save_button")
                     ) {
-                        Icon(Icons.Filled.Save, contentDescription = "Save PDF", tint = Color(0xFFE53935))
+                        Icon(Icons.Filled.Save, contentDescription = "Save PDF", tint = MaterialTheme.colorScheme.primary)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1E242B))
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = chromeBg)
             )
         }
     ) { innerPadding ->
@@ -412,6 +436,10 @@ fun PdfAnnotatorScreen(
                                 .fillMaxSize()
                                 .onSizeChanged { canvasSize = it }
                                 .background(Color.White)
+                                .then(
+                                    if (!isDark) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    else Modifier
+                                )
                         ) {
                             Image(
                                 bitmap = bmp.asImageBitmap(),
@@ -622,7 +650,9 @@ fun PdfAnnotatorScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                color = Color(0xFF1E242B).copy(alpha = 0.85f),
+                                color = chromeBg.copy(alpha = 0.94f),
+                                shadowElevation = if (isDark) 0.dp else 4.dp,
+                                border = if (!isDark) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                                 shape = RoundedCornerShape(20.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -630,18 +660,26 @@ fun PdfAnnotatorScreen(
                                         onClick = { if (currentPage > 0) currentPage-- },
                                         enabled = currentPage > 0
                                     ) {
-                                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "Prev page", tint = Color.White)
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.NavigateBefore,
+                                            contentDescription = "Prev page",
+                                            tint = if (currentPage > 0) chromeFg else chromeMuted.copy(alpha = 0.45f)
+                                        )
                                     }
                                     Text(
                                         text = "${currentPage + 1} / $pageCount",
-                                        color = Color.White,
+                                        color = chromeFg,
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                     IconButton(
                                         onClick = { if (currentPage < pageCount - 1) currentPage++ },
                                         enabled = currentPage < pageCount - 1
                                     ) {
-                                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "Next page", tint = Color.White)
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.NavigateNext,
+                                            contentDescription = "Next page",
+                                            tint = if (currentPage < pageCount - 1) chromeFg else chromeMuted.copy(alpha = 0.45f)
+                                        )
                                     }
                                 }
                             }
@@ -651,7 +689,14 @@ fun PdfAnnotatorScreen(
             }
 
             val toolsDeck: @Composable (Modifier) -> Unit = { mod ->
-                Surface(color = Color(0xFF1E242B), modifier = mod) {
+                Surface(
+                    color = chromeBg,
+                    contentColor = chromeFg,
+                    shadowElevation = if (isDark) 0.dp else 6.dp,
+                    modifier = mod.then(
+                        if (!isDark) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant) else Modifier
+                    )
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -693,14 +738,14 @@ fun PdfAnnotatorScreen(
                                                 .background(Color(argb))
                                                 .border(
                                                     width = if (penColor == argb) 3.dp else 1.dp,
-                                                    color = if (penColor == argb) Color.White else Color.Gray,
+                                                    color = if (penColor == argb) activeSwatchRing else MaterialTheme.colorScheme.outline,
                                                     shape = CircleShape
                                                 )
                                                 .clickable { penColor = argb }
                                         )
                                     }
                                 }
-                                Text("Stroke Width & Opacity", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                Text("Stroke Width & Opacity", color = chromeFg, style = MaterialTheme.typography.labelSmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Slider(
                                         value = strokeWidthNorm,
@@ -726,7 +771,7 @@ fun PdfAnnotatorScreen(
                                                 .background(Color(argb))
                                                 .border(
                                                     width = if (highlightColor == argb) 3.dp else 1.dp,
-                                                    color = if (highlightColor == argb) Color.White else Color.Gray,
+                                                    color = if (highlightColor == argb) activeSwatchRing else MaterialTheme.colorScheme.outline,
                                                     shape = CircleShape
                                                 )
                                                 .clickable { highlightColor = argb }
@@ -737,7 +782,7 @@ fun PdfAnnotatorScreen(
                             AnnotatorTool.TEXT -> {
                                 Text(
                                     text = "Tap anywhere on the PDF page to add a text box. Drag existing boxes to reposition.",
-                                    color = Color(0xFF9AA0A6),
+                                    color = chromeMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -752,7 +797,7 @@ fun PdfAnnotatorScreen(
                             AnnotatorTool.ERASER -> {
                                 Text(
                                     text = "Drag across strokes or tap text/signatures to erase them.",
-                                    color = Color(0xFF9AA0A6),
+                                    color = chromeMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -935,7 +980,8 @@ fun PdfAnnotatorScreen(
                                         contentDescription = sig.name,
                                         modifier = Modifier
                                             .size(width = 110.dp, height = 48.dp)
-                                            .background(Color.White, RoundedCornerShape(6.dp)),
+                                            .background(Color.White, RoundedCornerShape(6.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)),
                                         contentScale = ContentScale.Fit
                                     )
                                 }
@@ -985,10 +1031,10 @@ fun PdfAnnotatorScreen(
                 if (isSaving) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        Text("Burning annotations into PDF…")
+                        Text("Saving your changes…")
                     }
                 } else {
-                    Text("Save changes directly to this PDF or create a new annotated copy in Documents/DeloCraft/?")
+                    Text("Update this file directly, or save a new copy in Documents/DeloCraft/?")
                 }
             },
             confirmButton = {
@@ -1013,8 +1059,8 @@ fun PdfAnnotatorScreen(
     if (showDiscardDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
-            title = { Text("Discard Unsaved Changes?") },
-            text = { Text("You have unsaved annotations on this PDF. Leaving now will discard them.") },
+            title = { Text("Discard changes?") },
+            text = { Text("Your edits haven't been saved yet.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1042,10 +1088,11 @@ private fun SignaturePadDialog(
 ) {
     val scope = rememberCoroutineScope()
     val inkColors = listOf(0xFF1A1C1EL, 0xFF1565C0L, 0xFFE53935L)
-    var inkColor by remember { mutableStateOf(inkColors.first()) }
+    var inkColor by remember { mutableLongStateOf(inkColors.first()) }
     var sigName by remember { mutableStateOf("Signature_${System.currentTimeMillis() % 10000}") }
     val strokes = remember { mutableStateListOf<List<NormalizedPoint>>() }
     var currentStroke by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    var isSavingSig by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1059,20 +1106,28 @@ private fun SignaturePadDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     inkColors.forEach { argb ->
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(argb))
-                                .border(
-                                    width = if (inkColor == argb) 3.dp else 1.dp,
-                                    color = if (inkColor == argb) MaterialTheme.colorScheme.primary else Color.Gray,
-                                    shape = CircleShape
-                                )
-                                .clickable { inkColor = argb }
-                        )
+                                .clickable { inkColor = argb },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(
+                                        width = if (inkColor == argb) 3.dp else 1.dp,
+                                        color = if (inkColor == argb) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     TextButton(onClick = { strokes.clear() }) { Text("Clear") }
@@ -1131,44 +1186,57 @@ private fun SignaturePadDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    if (isSavingSig || strokes.isEmpty()) return@Button
+                    isSavingSig = true
                     scope.launch {
                         val savedFile = File(container.storageHelper.signaturesDir, "sig_${UUID.randomUUID()}.png")
-                        withContext(Dispatchers.IO) {
+                        val savedOk = withContext(Dispatchers.IO) {
                             val w = 720
                             val h = 280
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(bmp)
-                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = inkColor.toInt()
-                                style = Paint.Style.STROKE
-                                strokeWidth = 9f
-                                strokeCap = Paint.Cap.ROUND
-                                strokeJoin = Paint.Join.ROUND
-                            }
-                            for (pts in strokes) {
-                                if (pts.size < 2) continue
-                                val path = Path()
-                                path.moveTo(pts[0].x * w, pts[0].y * h)
-                                for (i in 1 until pts.size) {
-                                    path.lineTo(pts[i].x * w, pts[i].y * h)
+                            try {
+                                val canvas = Canvas(bmp)
+                                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = inkColor.toInt()
+                                    style = Paint.Style.STROKE
+                                    strokeWidth = 9f
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
                                 }
-                                canvas.drawPath(path, paint)
+                                for (pts in strokes) {
+                                    if (pts.size < 2) continue
+                                    val path = Path()
+                                    path.moveTo(pts[0].x * w, pts[0].y * h)
+                                    for (i in 1 until pts.size) {
+                                        path.lineTo(pts[i].x * w, pts[i].y * h)
+                                    }
+                                    canvas.drawPath(path, paint)
+                                }
+                                runCatching {
+                                    FileOutputStream(savedFile).use { out ->
+                                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    }
+                                    savedFile.exists() && savedFile.length() > 0L
+                                }.getOrDefault(false)
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
                             }
-                            FileOutputStream(savedFile).use { out ->
-                                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                            }
-                            bmp.recycle()
                         }
-                        val sig = container.pdfRepository.saveSignatureBitmapFile(
-                            name = sigName.ifBlank { "My Signature" },
-                            file = savedFile
-                        )
-                        onSignatureCreated(sig)
+                        if (savedOk) {
+                            val sig = container.pdfRepository.saveSignatureBitmapFile(
+                                name = sigName.ifBlank { "My Signature" },
+                                file = savedFile
+                            )
+                            onSignatureCreated(sig)
+                        } else {
+                            savedFile.delete()
+                            isSavingSig = false
+                        }
                     }
                 },
-                enabled = strokes.isNotEmpty()
+                enabled = strokes.isNotEmpty() && !isSavingSig
             ) {
-                Text("Save & Use")
+                Text(if (isSavingSig) "Saving…" else "Save & Use")
             }
         },
         dismissButton = {

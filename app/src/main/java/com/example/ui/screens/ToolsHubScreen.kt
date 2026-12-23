@@ -49,7 +49,6 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import kotlinx.coroutines.delay
 
 private val ConvertTools = listOf(
     DeloToolId.IMAGE_TO_PDF,
@@ -143,6 +142,9 @@ fun ToolsHubScreen(
             ) {
                 val adaptive = rememberDeloAdaptiveLayout(maxWidth, maxHeight)
                 val columns = adaptive.toolGridColumns
+                val convertRows = remember(columns) { ConvertTools.chunked(columns) }
+                val popularRows = remember(columns) { PopularTools.chunked(columns) }
+                val editRows = remember(columns) { EditTools.chunked(columns) }
 
                 LazyColumn(
                     modifier = Modifier
@@ -157,9 +159,9 @@ fun ToolsHubScreen(
                     item(key = "header_convert") {
                         ToolSectionHeader("Convert")
                     }
-                    items(ConvertTools.chunked(columns).size, key = { "conv_row_$it" }) { rowIdx ->
+                    items(convertRows.size, key = { "conv_row_$it" }) { rowIdx ->
                         ToolGridRow(
-                            tools = ConvertTools.chunked(columns)[rowIdx],
+                            tools = convertRows[rowIdx],
                             columns = columns,
                             onSelect = controller.launchTool
                         )
@@ -170,9 +172,9 @@ fun ToolsHubScreen(
                     item(key = "header_popular") {
                         ToolSectionHeader("Popular")
                     }
-                    items(PopularTools.chunked(columns).size, key = { "pop_row_$it" }) { rowIdx ->
+                    items(popularRows.size, key = { "pop_row_$it" }) { rowIdx ->
                         ToolGridRow(
-                            tools = PopularTools.chunked(columns)[rowIdx],
+                            tools = popularRows[rowIdx],
                             columns = columns,
                             onSelect = controller.launchTool
                         )
@@ -183,9 +185,9 @@ fun ToolsHubScreen(
                     item(key = "header_edit") {
                         ToolSectionHeader("Edit")
                     }
-                    items(EditTools.chunked(columns).size, key = { "edit_row_$it" }) { rowIdx ->
+                    items(editRows.size, key = { "edit_row_$it" }) { rowIdx ->
                         ToolGridRow(
-                            tools = EditTools.chunked(columns)[rowIdx],
+                            tools = editRows[rowIdx],
                             columns = columns,
                             onSelect = controller.launchTool
                         )
@@ -215,18 +217,23 @@ private fun ToolGridRow(
     columns: Int,
     onSelect: (DeloToolId) -> Unit
 ) {
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(25)
-        reveal.animateTo(1f, DeloMotion.smoothTween(280))
-    }
-    Row(
-        modifier = Modifier
+    val reducedEffects = com.example.ui.theme.LocalReducedGlassEffects.current
+    val rowModifier = if (reducedEffects) {
+        Modifier.fillMaxWidth()
+    } else {
+        val reveal = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            reveal.animateTo(1f, DeloMotion.smoothTween(220))
+        }
+        Modifier
             .fillMaxWidth()
             .graphicsLayer {
                 alpha = reveal.value
-                translationY = (1f - reveal.value) * 14f * density
-            },
+                translationY = (1f - reveal.value) * 12f * density
+            }
+    }
+    Row(
+        modifier = rowModifier,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         for (i in 0 until columns) {

@@ -242,6 +242,8 @@ class DevicePdfScanner(
         knownMetadata: Map<String, CachedPdfMeta>
     ): Pair<Int, Boolean> {
         val cached = knownMetadata[canonicalPath]
+            ?: uri?.toString()?.let { knownMetadata[it] }
+            ?: filePath?.let { knownMetadata[it] }
         if (cached != null &&
             cached.fileSizeBytes == size &&
             kotlin.math.abs(cached.modifiedAt - modifiedAt) < 2000L &&

@@ -1,9 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_bg_dark">#FF0B0D14</color>
-    <color name="launch_bg_light">#FFF3F6FD</color>
-    <color name="delo_sapphire">#FF4F7DF3</color>
-    <color name="delo_crimson">#FFE53935</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
 </resources>

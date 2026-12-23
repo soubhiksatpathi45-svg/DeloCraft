@@ -89,6 +89,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -140,7 +141,7 @@ import com.example.ui.components.PasswordPromptDialog
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.DeloSapphire
+import com.example.ui.theme.DeloSapphireInk
 import com.example.ui.theme.DeloSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -182,6 +183,7 @@ fun PdfToolsScreen(
         )
     }
     var selectedDoc by remember { mutableStateOf<PdfDocument?>(null) }
+    var lastCompressedDocId by remember { mutableStateOf<Long?>(null) }
     var showDocPicker by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
 
@@ -296,17 +298,28 @@ fun PdfToolsScreen(
 
                                 PdfToolCategory.COMPRESS -> CompressToolView(
                                     doc = selectedDoc,
+                                    lastCompressedDocId = lastCompressedDocId,
                                     container = container,
                                     isProcessing = isProcessing,
                                     onPickDoc = { showDocPicker = true },
                                     onProcessing = { isProcessing = it },
                                     onResult = { res ->
                                         scope.launch {
+                                            val current = selectedDoc
+                                            val isOverwrite = current != null && (
+                                                current.filePath == res.filePath ||
+                                                    (res.contentUri != null && current.contentUri == res.contentUri)
+                                                )
+                                            if (isOverwrite && current != null) {
+                                                container.pdfRenderCache.invalidateForDocument(current.filePath)
+                                                current.contentUri?.let { container.pdfRenderCache.invalidateForDocument(it) }
+                                            }
                                             val registered = container.pdfRepository.registerCreatedPdf(
                                                 res.filePath, res.contentUri, res.displayName,
                                                 res.fileSizeBytes, res.pageCount, res.isPasswordProtected
                                             )
                                             snackbarHostState.showSnackbar("Compressed PDF saved!")
+                                            lastCompressedDocId = registered.id
                                             selectedDoc = registered
                                         }
                                     },
@@ -322,7 +335,15 @@ fun PdfToolsScreen(
                                     onProcessing = { isProcessing = it },
                                     onResult = { targetId, res ->
                                         scope.launch {
-                                            if (selectedDoc?.filePath == res.filePath) {
+                                            val current = selectedDoc
+                                            val isOverwrite = current != null &&
+                                                current.id == targetId && (
+                                                current.filePath == res.filePath ||
+                                                    (res.contentUri != null && current.contentUri == res.contentUri)
+                                                )
+                                            if (isOverwrite && current != null) {
+                                                container.pdfRenderCache.invalidateForDocument(current.filePath)
+                                                current.contentUri?.let { container.pdfRenderCache.invalidateForDocument(it) }
                                                 container.pdfRepository.updateAfterEdit(
                                                     targetId, res.isPasswordProtected, res.fileSizeBytes, res.pageCount
                                                 )
@@ -441,7 +462,7 @@ fun PdfToolsScreen(
                         Text("No PDFs found on device yet. Create or open a PDF first.")
                     } else {
                         LazyColumn(modifier = Modifier.height(340.dp)) {
-                            itemsIndexed(orderedDocsForPicker) { _, item ->
+                            itemsIndexed(orderedDocsForPicker, key = { _, item -> item.id }) { _, item ->
                                 ListItem(
                                     headlineContent = { Text(item.displayName, maxLines = 1) },
                                     supportingContent = {
@@ -539,13 +560,23 @@ private fun ManagePagesToolView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pageSpecs = remember { mutableStateListOf<PageManageSpec>() }
+    val tempAppendedPaths = remember { mutableListOf<String>() }
 
-    LaunchedEffect(doc?.id) {
+    LaunchedEffect(doc?.id, doc?.pageCount) {
+        tempAppendedPaths.forEach { path -> runCatching { File(path).delete() } }
+        tempAppendedPaths.clear()
         pageSpecs.clear()
         if (doc != null && doc.pageCount > 0) {
             for (i in 0 until doc.pageCount) {
                 pageSpecs.add(PageManageSpec(id = "p_$i", originalPageIndex = i, newImagePath = null))
             }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            tempAppendedPaths.forEach { path -> runCatching { File(path).delete() } }
+            tempAppendedPaths.clear()
         }
     }
 
@@ -561,11 +592,18 @@ private fun ManagePagesToolView(
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             dest.outputStream().use { out -> input.copyTo(out) }
                         }
-                        if (dest.exists() && dest.length() > 0) dest.absolutePath else null
-                    }.getOrNull()
+                        if (dest.exists() && dest.length() > 0) dest.absolutePath else {
+                            dest.delete()
+                            null
+                        }
+                    }.getOrElse {
+                        dest.delete()
+                        null
+                    }
                 }
             }
             paths.forEach { p ->
+                tempAppendedPaths.add(p)
                 pageSpecs.add(PageManageSpec(id = UUID.randomUUID().toString(), originalPageIndex = null, newImagePath = p))
             }
         }
@@ -676,7 +714,15 @@ private fun ManagePagesToolView(
                                 Icon(Icons.Filled.RotateRight, contentDescription = "Rotate 90°")
                             }
                             IconButton(
-                                onClick = { if (pageSpecs.size > 1) pageSpecs.removeAt(idx) },
+                                onClick = {
+                                    if (pageSpecs.size > 1) {
+                                        val removed = pageSpecs.removeAt(idx)
+                                        removed.newImagePath?.let { path ->
+                                            tempAppendedPaths.remove(path)
+                                            runCatching { File(path).delete() }
+                                        }
+                                    }
+                                },
                                 enabled = pageSpecs.size > 1
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Delete page", tint = MaterialTheme.colorScheme.error)
@@ -692,6 +738,7 @@ private fun ManagePagesToolView(
 @Composable
 private fun CompressToolView(
     doc: PdfDocument?,
+    lastCompressedDocId: Long?,
     container: AppContainer,
     isProcessing: Boolean,
     onPickDoc: () -> Unit,
@@ -704,6 +751,14 @@ private fun CompressToolView(
     var tier by remember { mutableStateOf(CompressionTier.MEDIUM) }
     var lastBeforeBytes by remember { mutableStateOf<Long?>(null) }
     var lastAfterBytes by remember { mutableStateOf<Long?>(null) }
+    var sourceDocIdForResult by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(doc?.id) {
+        if (doc?.id != sourceDocIdForResult && doc?.id != lastCompressedDocId) {
+            lastBeforeBytes = null
+            lastAfterBytes = null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -728,11 +783,13 @@ private fun CompressToolView(
 
             Button(
                 onClick = {
+                    val beforeDocId = doc.id
                     val before = doc.fileSizeBytes
                     onProcessing(true)
                     scope.launch {
                         container.pdfEditorEngine.compressExistingPdf(doc, tier)
                             .onSuccess { res ->
+                                sourceDocIdForResult = beforeDocId
                                 lastBeforeBytes = before
                                 lastAfterBytes = res.fileSizeBytes
                                 onProcessing(false)
@@ -756,9 +813,11 @@ private fun CompressToolView(
                 }
             }
 
-            if (lastBeforeBytes != null && lastAfterBytes != null) {
-                val b = lastBeforeBytes!!.coerceAtLeast(1)
-                val a = lastAfterBytes!!
+            val beforeBytes = lastBeforeBytes
+            val afterBytes = lastAfterBytes
+            if (beforeBytes != null && afterBytes != null) {
+                val b = beforeBytes.coerceAtLeast(1)
+                val a = afterBytes
                 val pct = (((b - a).toFloat() / b.toFloat()) * 100f).toInt().coerceAtLeast(0)
                 Card(colors = CardDefaults.cardColors(containerColor = DeloSuccess.copy(alpha = 0.12f))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -770,7 +829,13 @@ private fun CompressToolView(
                             text = "${StorageHelper.formatFileSize(b)}  →  ${StorageHelper.formatFileSize(a)}",
                             style = MaterialTheme.typography.labelLarge
                         )
-                        TextButton(onClick = { onOpenResult(doc.id) }) { Text("Open Compressed PDF") }
+                        val openId = lastCompressedDocId
+                        TextButton(
+                            onClick = { if (openId != null) onOpenResult(openId) },
+                            enabled = openId != null
+                        ) {
+                            Text("Open Compressed PDF")
+                        }
                     }
                 }
             }
@@ -804,7 +869,7 @@ private fun LockUnlockToolView(
         if (doc != null) {
             val isLocked = doc.isPasswordProtected
             Text(
-                text = if (isLocked) "Unlock Password-Protected PDF" else "Add AES Password Encryption",
+                text = if (isLocked) "Unlock this PDF" else "Lock with a password",
                 style = MaterialTheme.typography.titleMedium
             )
             if (isLocked) {
@@ -890,7 +955,7 @@ private fun MergeToolView(
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            text = "Selected (${pickedOrder.size}) — Tap PDFs below in desired merge order:",
+            text = "Selected (${pickedOrder.size}) • Tap files in the order you want",
             style = MaterialTheme.typography.labelMedium
         )
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1080,6 +1145,10 @@ private fun PdfToImagesToolView(
                     val indices = if (exportAll) null else {
                         PdfEditorEngine.parsePageRanges(rangeSpec, doc.pageCount).map { it - 1 }
                     }
+                    if (indices != null && indices.isEmpty()) {
+                        onError("No valid pages in that range (1–${doc.pageCount}).")
+                        return@Button
+                    }
                     onProcessing(true)
                     scope.launch {
                         container.pdfEditorEngine.exportPdfToImages(doc, asPng, indices)
@@ -1093,7 +1162,7 @@ private fun PdfToImagesToolView(
                             }
                     }
                 },
-                enabled = !isProcessing,
+                enabled = !isProcessing && (exportAll || rangeSpec.isNotBlank()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (isProcessing) "Exporting…" else "Export to Gallery")
@@ -1173,8 +1242,10 @@ private fun PagesPerSheetToolView(
                 config = config,
                 password = enteredPassword,
                 onProgress = { cur, total ->
-                    progressCurrent = cur
-                    progressTotal = total
+                    scope.launch {
+                        progressCurrent = cur
+                        progressTotal = total
+                    }
                 }
             ).onSuccess { res ->
                 onProcessing(false)
@@ -1592,7 +1663,7 @@ private fun PagesPerSheetToolPreview(
 
                         if (mPx > 1f) {
                             drawRect(
-                                color = DeloSapphire.copy(alpha = 0.42f),
+                                color = DeloSapphireInk.copy(alpha = 0.48f),
                                 topLeft = Offset(mPx, mPx),
                                 size = Size(availW, availH),
                                 style = Stroke(
@@ -1615,7 +1686,7 @@ private fun PagesPerSheetToolPreview(
                             val top = mPx + row * (cellH + gapPx)
 
                             drawRoundRect(
-                                color = DeloSapphire.copy(alpha = 0.18f),
+                                color = DeloSapphireInk.copy(alpha = 0.16f),
                                 topLeft = Offset(left, top),
                                 size = Size(cellW, cellH),
                                 cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
@@ -1632,7 +1703,7 @@ private fun PagesPerSheetToolPreview(
                                 val layout = textMeasurer.measure(
                                     text = "${slot + 1}",
                                     style = TextStyle(
-                                        color = DeloSapphire,
+                                        color = DeloSapphireInk,
                                         fontSize = if (perSheet <= 6) 8.sp else 6.sp,
                                         fontWeight = FontWeight.Bold
                                     )

@@ -297,6 +297,7 @@ class StorageHelper(private val context: Context) {
             if (parent != null && parent.canWrite()) {
                 val staged = File(parent, ".${directFile.name}.delocraft.tmp")
                 val backup = File(parent, ".${directFile.name}.delocraft.bak")
+                var backupRestoreFailed = false
                 val ok = runCatching {
                     FileInputStream(sourceTempFile).use { input ->
                         FileOutputStream(staged, false).use { out ->
@@ -332,14 +333,15 @@ class StorageHelper(private val context: Context) {
                             }
                         } catch (writeErr: Throwable) {
                             if (backup.exists()) {
-                                runCatching {
+                                backupRestoreFailed = runCatching {
                                     FileInputStream(backup).use { input ->
                                         FileOutputStream(directFile, false).use { out ->
                                             input.copyTo(out)
                                             out.flush()
                                         }
                                     }
-                                }
+                                    false
+                                }.getOrDefault(true)
                             }
                             throw writeErr
                         }
@@ -351,7 +353,9 @@ class StorageHelper(private val context: Context) {
                     }
                 }.getOrDefault(false)
                 staged.delete()
-                backup.delete()
+                if (ok || (!backupRestoreFailed && directFile.exists() && directFile.length() > 0L)) {
+                    backup.delete()
+                }
                 if (ok) return true
             }
         }
@@ -366,6 +370,7 @@ class StorageHelper(private val context: Context) {
                 } != null && backupFile.length() > 0L
             }.getOrDefault(false)
 
+            var restoredOk = false
             val ok = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     FileInputStream(sourceTempFile).use { input ->
@@ -376,17 +381,19 @@ class StorageHelper(private val context: Context) {
                 true
             }.onFailure {
                 if (hasBackup && backupFile.exists() && backupFile.length() > 0L) {
-                    runCatching {
+                    restoredOk = runCatching {
                         context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                             FileInputStream(backupFile).use { input ->
                                 input.copyTo(out)
                                 out.flush()
                             }
-                        }
-                    }
+                        } != null
+                    }.getOrDefault(false)
                 }
             }.getOrDefault(false)
-            backupFile.delete()
+            if (ok || restoredOk || !hasBackup) {
+                backupFile.delete()
+            }
             return ok
         }
         return false

@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AppContainer
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.StorageHelper
 import com.example.data.local.StoragePermissionHelper
@@ -82,7 +84,9 @@ import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,7 +98,13 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val prefs by container.preferencesRepository.preferences.collectAsStateWithLifecycle(AppPreferences())
-    var cacheBytes by remember { mutableLongStateOf(container.storageHelper.calculateTempCacheSizeBytes()) }
+    var cacheBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        cacheBytes = withContext(Dispatchers.IO) {
+            container.storageHelper.calculateTempCacheSizeBytes()
+        }
+    }
 
     val safImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -105,7 +115,7 @@ fun SettingsScreen(
                 for (u in uris) {
                     if (container.pdfRepository.importSafPdf(u) != null) added++
                 }
-                snackbarHostState.showSnackbar("Imported $added PDF(s) via System Picker")
+                snackbarHostState.showSnackbar("Added $added PDF(s)")
             }
         }
     }
@@ -203,7 +213,10 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = prefs.themeMode == mode,
@@ -298,7 +311,10 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ReaderScrollMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = prefs.defaultReaderScrollMode == mode,
@@ -335,11 +351,15 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                val freedDisk = container.storageHelper.clearTempCache()
-                                container.pdfRenderCache.clearAll()
-                                container.trimAllMemoryCaches()
-                                cacheBytes = container.storageHelper.calculateTempCacheSizeBytes()
                                 scope.launch {
+                                    val (freedDisk, remaining) = withContext(Dispatchers.IO) {
+                                        val freed = container.storageHelper.clearTempCache()
+                                        val left = container.storageHelper.calculateTempCacheSizeBytes()
+                                        freed to left
+                                    }
+                                    container.pdfRenderCache.clearAll()
+                                    container.trimAllMemoryCaches()
+                                    cacheBytes = remaining
                                     snackbarHostState.showSnackbar(
                                         "Cleared ${StorageHelper.formatFileSize(freedDisk)}"
                                     )
@@ -358,12 +378,12 @@ fun SettingsScreen(
                     // Permissions & Storage Access Framework
                     val hasFileAccess = StoragePermissionHelper.hasFileManagerPermission(context)
                     Text(
-                        text = "Permissions & Device PDF Access",
+                        text = "Permissions",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "File Manager Access: ${if (hasFileAccess) "Granted" else "Not Granted"} • Camera Scanner: ${if (cameraGranted) "Granted" else "Requested on use"}.",
+                        text = "Files: ${if (hasFileAccess) "Allowed" else "Off"} • Camera: ${if (cameraGranted) "Allowed" else "Asked when scanning"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -376,7 +396,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Manage All Files Access")
+                            Text("Turn on file access")
                         }
                     }
                     Button(
@@ -385,7 +405,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Open PDFs via Storage Access Framework")
+                        Text("Open PDF from files")
                     }
 
                     HorizontalDivider()
@@ -401,7 +421,9 @@ fun SettingsScreen(
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText(label, value))
                         scope.launch {
-                            snackbarHostState.showSnackbar(String.format(copiedTemplate, label))
+                            snackbarHostState.showSnackbar(
+                                String.format(java.util.Locale.getDefault(), copiedTemplate, label)
+                            )
                         }
                     }
 
@@ -556,6 +578,82 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider()
+
+                    // Open Source notice & repository link
+                    val repoUrl = stringResource(id = R.string.open_source_repo_url)
+                    val repoDisplay = stringResource(id = R.string.open_source_repo_display)
+                    Text(
+                        text = stringResource(id = R.string.open_source_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    LiquidGlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_source_card"),
+                        onClick = {
+                            if (!SocialLinkHelper.openSocialLink(context, repoUrl)) {
+                                copyToClipboard("Repository URL", repoUrl)
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Code,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(id = R.string.open_source_repo_display),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(id = R.string.open_source_body),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open source repository on GitHub",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            IconButton(
+                                onClick = { copyToClipboard(repoDisplay, repoUrl) },
+                                modifier = Modifier.testTag("settings_copy_repo_url")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy repository URL",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(id = R.string.app_version_label, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 4.dp)
+                            .testTag("settings_app_version")
+                    )
 
                     Spacer(modifier = Modifier.height(16.dp))
                 }

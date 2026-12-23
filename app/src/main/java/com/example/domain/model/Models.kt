@@ -1,5 +1,6 @@
 package com.example.domain.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 enum class HomeTab(val label: String) {
@@ -21,6 +22,7 @@ enum class SortDirection {
     DESCENDING
 }
 
+@Immutable
 data class SortOption(
     val field: SortField = SortField.MODIFIED_DATE,
     val direction: SortDirection = SortDirection.DESCENDING
@@ -33,14 +35,14 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class PerformanceMode(val label: String, val description: String) {
-    AUTO("Auto", "Tunes RAM & effects for your phone"),
-    BALANCED("Balanced", "Full Liquid Glass & sharp 32-bit pages"),
-    LITE("Budget Lite", "50% less RAM, ultra-fast on 2–4 GB phones")
+    AUTO("Auto", "Matches your phone automatically"),
+    BALANCED("Balanced", "Full glass look and sharper pages"),
+    LITE("Lite", "Uses half the memory on older phones")
 }
 
 enum class ReaderScrollMode(val label: String) {
-    VERTICAL("Vertical Scroll"),
-    HORIZONTAL("Horizontal Swipe")
+    VERTICAL("Vertical"),
+    HORIZONTAL("Swipe")
 }
 
 enum class CompressionTier(
@@ -49,10 +51,10 @@ enum class CompressionTier(
     val maxLongEdgePx: Int,
     val description: String
 ) {
-    ORIGINAL("Original", 100, Int.MAX_VALUE, "100% quality, full resolution"),
-    HIGH("High", 85, 2400, "85% quality, up to 2400px"),
-    MEDIUM("Medium", 65, 1600, "65% quality, balanced (Default)"),
-    LOW("Low", 40, 1080, "40% quality, smallest file")
+    ORIGINAL("Original", 100, Int.MAX_VALUE, "Full quality, no resizing"),
+    HIGH("High", 85, 2400, "Sharp look, reasonable size"),
+    MEDIUM("Medium", 65, 1600, "Good balance (default)"),
+    LOW("Low", 40, 1080, "Smallest file size")
 }
 
 enum class PageSizePreset(
@@ -142,11 +144,23 @@ data class PagesPerSheetConfig(
 
 enum class DocumentFilter(val label: String) {
     ORIGINAL("Original"),
-    AUTO_ENHANCE("Auto-Enhance"),
-    MAGIC_COLOR("Magic Color"),
-    GRAYSCALE("Grayscale"),
-    CRISP_BW("Crisp B&W"),
-    LIGHTEN("Lighten")
+    DOCS("Docs"),
+    IMAGE("Image"),
+    SUPER("Super"),
+    AUTO_ENHANCE("Enhance"),
+    ENHANCE2("Enhance2"),
+    CRISP_BW("B&W"),
+    BW2("B&W2"),
+    GRAYSCALE("Gray"),
+    INVERT("Invert"),
+    MAGIC_COLOR("Magic"),
+    LIGHTEN("Lighten");
+
+    companion object {
+        val EditorStrip: List<DocumentFilter> = listOf(
+            ORIGINAL, DOCS, IMAGE, SUPER, AUTO_ENHANCE, ENHANCE2, CRISP_BW, BW2, GRAYSCALE, INVERT
+        )
+    }
 }
 
 enum class CropAspectPreset(val label: String, val ratio: Float?) {
@@ -202,6 +216,7 @@ data class ImageEditConfig(
     val brightness: Float = 0f, // -0.5..0.5
     val contrast: Float = 1f,   // 0.5..1.8
     val saturation: Float = 1f, // 0..2
+    val details: Float = 0f,    // 0..1 sharpen / clarity
     val scalePercent: Int = 100,
     val targetDpi: TargetDpiOption = TargetDpiOption.AUTO,
     val compressionTierOverride: CompressionTier? = null,
@@ -237,7 +252,8 @@ data class ConversionConfig(
     val sheetCustomRows: Int = 2,
     val sheetOrder: SheetOrderOption = SheetOrderOption.HORIZONTAL,
     val cellGapMm: Float = 4f,
-    val password: String? = null
+    val password: String? = null,
+    val reduceSizeFurther: Boolean = false
 ) {
     val effectiveCols: Int
         get() = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomCols.coerceIn(1, 6) else pagesPerSheet.cols
@@ -246,6 +262,7 @@ data class ConversionConfig(
         get() = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomRows.coerceIn(1, 6) else pagesPerSheet.rows
 }
 
+@Immutable
 data class PdfDocument(
     val id: Long = 0,
     val filePath: String,

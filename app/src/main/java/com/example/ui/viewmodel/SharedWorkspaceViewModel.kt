@@ -1,8 +1,10 @@
 package com.example.ui.viewmodel
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -19,6 +21,7 @@ import com.example.domain.model.SortOption
 import com.example.domain.model.WorkspaceImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,9 +42,9 @@ data class ConversionProgressState(
 )
 
 class SharedWorkspaceViewModel(
-    private val context: Context,
+    application: Application,
     private val container: AppContainer
-) : ViewModel() {
+) : AndroidViewModel(application) {
 
     private val _images = MutableStateFlow<List<WorkspaceImage>>(emptyList())
     val images: StateFlow<List<WorkspaceImage>> = _images.asStateFlow()
@@ -59,6 +62,8 @@ class SharedWorkspaceViewModel(
     val draftConfig: StateFlow<ConversionConfig?> = _draftConfig.asStateFlow()
 
     private var activeConversionJob: Job? = null
+    private var estimateJob: Job? = null
+    private var persistDraftJob: Job? = null
     private val draftMutex = Mutex()
     private val inFlightDraftPaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -78,12 +83,23 @@ class SharedWorkspaceViewModel(
             val draft = draftMutex.withLock {
                 container.pdfRepository.loadDraftWorkspace()
             }
-            _images.value = draft
+            _images.update { current ->
+                if (current.isEmpty()) {
+                    draft
+                } else {
+                    current + draft.filter { d ->
+                        current.none { it.id == d.id || it.sourcePath == d.sourcePath }
+                    }
+                }
+            }
             _hasSavedDraft.value = false
+            persistLatestDraft()
         }
     }
 
     fun dismissDraft() {
+        persistDraftJob?.cancel()
+        persistDraftJob = null
         viewModelScope.launch {
             _hasSavedDraft.value = false
             draftMutex.withLock {
@@ -96,20 +112,21 @@ class SharedWorkspaceViewModel(
     fun addUris(uris: List<Uri>, replaceExisting: Boolean = false) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val added = withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri ->
-                    materializeImageUri(uri)
-                }
-            }
-            if (added.isEmpty()) return@launch
+            val trackedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
             try {
+                val added = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        materializeImageUri(uri)?.also { trackedPaths.add(it.sourcePath) }
+                    }
+                }
+                if (added.isEmpty()) return@launch
                 _hasSavedDraft.value = false
                 _images.update { prev ->
                     if (replaceExisting) added else prev + added
                 }
                 persistLatestDraft()
             } finally {
-                added.forEach { inFlightDraftPaths.remove(it.sourcePath) }
+                trackedPaths.forEach { inFlightDraftPaths.remove(it) }
             }
         }
     }
@@ -117,30 +134,32 @@ class SharedWorkspaceViewModel(
     fun addFilePaths(paths: List<String>, replaceExisting: Boolean = false) {
         if (paths.isEmpty()) return
         viewModelScope.launch {
-            val added = withContext(Dispatchers.IO) {
-                paths.mapNotNull { path ->
-                    val f = File(path)
-                    if (!f.exists() || f.length() <= 0L) return@mapNotNull null
-                    val durableFile = ensureDurableDraftFile(f) ?: return@mapNotNull null
-                    inFlightDraftPaths.add(durableFile.absolutePath)
-                    WorkspaceImage(
-                        id = UUID.randomUUID().toString(),
-                        sourcePath = durableFile.absolutePath,
-                        displayName = f.name,
-                        sizeBytes = durableFile.length(),
-                        dateAddedMs = durableFile.lastModified()
-                    )
-                }
-            }
-            if (added.isEmpty()) return@launch
+            val trackedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
             try {
+                val added = withContext(Dispatchers.IO) {
+                    paths.mapNotNull { path ->
+                        val f = File(path)
+                        if (!f.exists() || f.length() <= 0L) return@mapNotNull null
+                        val durableFile = ensureDurableDraftFile(f) ?: return@mapNotNull null
+                        inFlightDraftPaths.add(durableFile.absolutePath)
+                        trackedPaths.add(durableFile.absolutePath)
+                        WorkspaceImage(
+                            id = UUID.randomUUID().toString(),
+                            sourcePath = durableFile.absolutePath,
+                            displayName = f.name,
+                            sizeBytes = durableFile.length(),
+                            dateAddedMs = durableFile.lastModified()
+                        )
+                    }
+                }
+                if (added.isEmpty()) return@launch
                 _hasSavedDraft.value = false
                 _images.update { prev ->
                     if (replaceExisting) added else prev + added
                 }
                 persistLatestDraft()
             } finally {
-                added.forEach { inFlightDraftPaths.remove(it.sourcePath) }
+                trackedPaths.forEach { inFlightDraftPaths.remove(it) }
             }
         }
     }
@@ -179,6 +198,15 @@ class SharedWorkspaceViewModel(
         _images.update { list ->
             list.map { if (it.id == id) it.copy(editConfig = editConfig) else it }
         }
+        persistLatestDraft(debounceMs = 220L)
+    }
+
+    fun renameImage(id: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        _images.update { list ->
+            list.map { if (it.id == id) it.copy(displayName = trimmed) else it }
+        }
         persistLatestDraft()
     }
 
@@ -186,7 +214,8 @@ class SharedWorkspaceViewModel(
         filter: DocumentFilter,
         brightness: Float = 0f,
         contrast: Float = 1f,
-        saturation: Float = 1f
+        saturation: Float = 1f,
+        details: Float = 0f
     ) {
         _images.update { list ->
             list.map { img ->
@@ -195,7 +224,8 @@ class SharedWorkspaceViewModel(
                         filter = filter,
                         brightness = brightness,
                         contrast = contrast,
-                        saturation = saturation
+                        saturation = saturation,
+                        details = details
                     )
                 )
             }
@@ -241,6 +271,8 @@ class SharedWorkspaceViewModel(
     fun clearWorkspace() {
         activeConversionJob?.cancel()
         activeConversionJob = null
+        persistDraftJob?.cancel()
+        persistDraftJob = null
         _conversionState.value = ConversionProgressState(isConverting = false)
         _images.value = emptyList()
         _draftConfig.value = null
@@ -258,18 +290,25 @@ class SharedWorkspaceViewModel(
         _draftConfig.value = config
     }
 
-    fun refreshSizeEstimate(tier: CompressionTier, customQuality: Int? = null) {
+    fun refreshSizeEstimate(
+        tier: CompressionTier,
+        customQuality: Int? = null,
+        reduceSizeFurther: Boolean = false
+    ) {
         val current = _images.value
+        estimateJob?.cancel()
         if (current.isEmpty()) {
             _estimatedSizeBytes.value = 0L
             return
         }
-        viewModelScope.launch {
-            _estimatedSizeBytes.value = container.pdfGeneratorEngine.estimateOutputSizeBytes(
+        estimateJob = viewModelScope.launch {
+            val computed = container.pdfGeneratorEngine.estimateOutputSizeBytes(
                 images = current,
                 tier = tier,
-                customJpegQuality = customQuality
+                customJpegQuality = customQuality,
+                reduceSizeFurther = reduceSizeFurther
             )
+            _estimatedSizeBytes.value = computed
         }
     }
 
@@ -340,8 +379,12 @@ class SharedWorkspaceViewModel(
 
     suspend fun getDefaultPreferences() = container.preferencesRepository.preferences.first()
 
-    private fun persistLatestDraft() {
-        viewModelScope.launch {
+    private fun persistLatestDraft(debounceMs: Long = 0L) {
+        persistDraftJob?.cancel()
+        persistDraftJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
             draftMutex.withLock {
                 val snapshot = _images.value
                 container.pdfRepository.saveDraftWorkspace(snapshot)
@@ -390,8 +433,9 @@ class SharedWorkspaceViewModel(
     private fun materializeImageUri(uri: Uri): WorkspaceImage? {
         var name = "Image_${System.currentTimeMillis()}.jpg"
         var size = 0L
+        val resolver = getApplication<Application>().contentResolver
         runCatching {
-            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            resolver.query(uri, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
                     val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
@@ -403,7 +447,7 @@ class SharedWorkspaceViewModel(
         val dest = File(container.storageHelper.workspaceDraftsDir, "imp_${UUID.randomUUID()}.img")
         inFlightDraftPaths.add(dest.absolutePath)
         val copied = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            resolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
             }
             dest.exists() && dest.length() > 0
@@ -428,7 +472,7 @@ class SharedWorkspaceViewModel(
         fun factory(context: Context, container: AppContainer) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return SharedWorkspaceViewModel(context.applicationContext, container) as T
+                return SharedWorkspaceViewModel(context.applicationContext as Application, container) as T
             }
         }
     }

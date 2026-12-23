@@ -25,11 +25,16 @@ object DeloMotion {
     )
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.88f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.90f,
+        stiffness = 700f
     )
 
-    fun <T> smoothTween(durationMs: Int = 260) = tween<T>(
+    fun <T> pressSpring() = spring<T>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 1800f
+    )
+
+    fun <T> smoothTween(durationMs: Int = 220) = tween<T>(
         durationMillis = durationMs,
         easing = AppleEase
     )

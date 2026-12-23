@@ -59,16 +59,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -77,10 +81,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AppContainer
@@ -89,12 +95,16 @@ import com.example.domain.model.PdfDocument
 import com.example.domain.model.ReaderScrollMode
 import com.example.ui.components.PasswordPromptDialog
 import com.example.ui.theme.DeloMotion
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun PdfReaderScreen(
     documentId: Long,
@@ -120,10 +130,30 @@ fun PdfReaderScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
 
     var currentPage by remember { mutableIntStateOf(0) }
+    var hasRestoredInitialPage by remember(documentId) { mutableStateOf(false) }
+    var targetPageForRestore by remember(documentId) { mutableStateOf<Int?>(null) }
     val zoomAnim = remember { Animatable(1f) }
     val panAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val zoomScale by remember { derivedStateOf { zoomAnim.value } }
-    val panOffset by remember { derivedStateOf { panAnim.value } }
+    // Coarse booleans prevent 120Hz full-screen recompositions while pinching/panning
+    val isZoomed by remember { derivedStateOf { zoomAnim.value > 1.05f } }
+    val isTransformEnabled by remember { derivedStateOf { zoomAnim.value > 1.02f } }
+    var settledZoomBucket by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { zoomAnim.value }
+            .map { z ->
+                when {
+                    z >= 1.75f -> 2f
+                    z >= 1.25f -> 1.5f
+                    else -> 1f
+                }
+            }
+            .distinctUntilChanged()
+            .debounce(180)
+            .collect { bucket ->
+                settledZoomBucket = bucket
+            }
+    }
 
     LaunchedEffect(prefs.defaultReaderScrollMode) {
         scrollMode = prefs.defaultReaderScrollMode
@@ -136,7 +166,9 @@ fun PdfReaderScreen(
             return@LaunchedEffect
         }
         doc = loaded
-        currentPage = loaded.lastReadPage.coerceIn(0, (loaded.pageCount - 1).coerceAtLeast(0))
+        val restored = loaded.lastReadPage.coerceIn(0, (loaded.pageCount - 1).coerceAtLeast(0))
+        currentPage = restored
+        targetPageForRestore = restored
         container.pdfRepository.markOpened(loaded.id)
 
         if (loaded.isPasswordProtected) {
@@ -163,10 +195,10 @@ fun PdfReaderScreen(
         }
     }
 
-    // Persist last-read page whenever page changes
-    LaunchedEffect(currentPage, doc?.id) {
+    // Persist last-read page whenever page changes (only after initial page restore)
+    LaunchedEffect(currentPage, doc?.id, hasRestoredInitialPage) {
         val d = doc ?: return@LaunchedEffect
-        if (pageCount > 0) {
+        if (pageCount > 0 && hasRestoredInitialPage) {
             container.pdfRepository.updateLastReadPage(d.id, currentPage)
         }
     }
@@ -202,7 +234,8 @@ fun PdfReaderScreen(
         )
     }
 
-    if (loadError != null) {
+    val errorMsg = loadError
+    if (errorMsg != null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -215,7 +248,7 @@ fun PdfReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Cannot Open PDF", style = MaterialTheme.typography.headlineMedium)
-                Text(loadError!!, style = MaterialTheme.typography.bodyMedium)
+                Text(errorMsg, style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = onBack) { Text("Back") }
             }
         }
@@ -228,21 +261,45 @@ fun PdfReaderScreen(
         pageCount = { pageCount.coerceAtLeast(1) }
     )
 
-    // Sync currentPage with active viewer
+    // Restore target page when PDF finishes loading or when switching scroll modes
+    LaunchedEffect(pageCount, scrollMode, targetPageForRestore) {
+        val target = targetPageForRestore ?: return@LaunchedEffect
+        if (pageCount <= 0) return@LaunchedEffect
+        val clamped = target.coerceIn(0, pageCount - 1)
+        currentPage = clamped
+        if (scrollMode == ReaderScrollMode.VERTICAL) {
+            listState.scrollToItem(clamped)
+        } else {
+            pagerState.scrollToPage(clamped)
+        }
+        targetPageForRestore = null
+        hasRestoredInitialPage = true
+    }
+
+    // Sync currentPage with active viewer (gated so mode switches/initial load never reset to page 0)
     val visibleVerticalIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-    LaunchedEffect(visibleVerticalIndex, scrollMode) {
-        if (scrollMode == ReaderScrollMode.VERTICAL && pageCount > 0) {
+    LaunchedEffect(visibleVerticalIndex) {
+        if (hasRestoredInitialPage && targetPageForRestore == null &&
+            scrollMode == ReaderScrollMode.VERTICAL && pageCount > 0
+        ) {
             currentPage = visibleVerticalIndex.coerceIn(0, pageCount - 1)
         }
     }
-    LaunchedEffect(pagerState.currentPage, scrollMode) {
-        if (scrollMode == ReaderScrollMode.HORIZONTAL && pageCount > 0) {
+    LaunchedEffect(pagerState.currentPage) {
+        if (hasRestoredInitialPage && targetPageForRestore == null &&
+            scrollMode == ReaderScrollMode.HORIZONTAL && pageCount > 0
+        ) {
             currentPage = pagerState.currentPage.coerceIn(0, pageCount - 1)
         }
     }
 
+    val isDark = com.example.ui.theme.LocalDeloDarkTheme.current
     val bgColor by animateColorAsState(
-        targetValue = if (nightMode) Color(0xFF0E1013) else MaterialTheme.colorScheme.background,
+        targetValue = when {
+            nightMode -> Color(0xFF0E1013)
+            isDark -> MaterialTheme.colorScheme.background
+            else -> Color(0xFFDDE4EF)
+        },
         animationSpec = tween(240, easing = DeloMotion.AppleEase),
         label = "reader_bg_color"
     )
@@ -291,6 +348,7 @@ fun PdfReaderScreen(
                         }
                         IconButton(
                             onClick = {
+                                targetPageForRestore = currentPage
                                 scrollMode = if (scrollMode == ReaderScrollMode.VERTICAL) {
                                     ReaderScrollMode.HORIZONTAL
                                 } else {
@@ -399,9 +457,20 @@ fun PdfReaderScreen(
                 CircularProgressIndicator()
             }
         } else {
+            var viewportSize by remember { mutableStateOf(IntSize.Zero) }
             val transformState = rememberTransformableState { zoomChange, panChange, _ ->
                 val nextZoom = (zoomAnim.value * zoomChange).coerceIn(1f, 5f)
-                val nextPan = if (nextZoom > 1.01f) panAnim.value + panChange else Offset.Zero
+                val nextPan = if (nextZoom > 1.01f) {
+                    val maxX = (viewportSize.width * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                    val maxY = (viewportSize.height * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                    val raw = panAnim.value + panChange
+                    Offset(
+                        x = raw.x.coerceIn(-maxX, maxX),
+                        y = raw.y.coerceIn(-maxY, maxY)
+                    )
+                } else {
+                    Offset.Zero
+                }
                 scope.launch {
                     zoomAnim.snapTo(nextZoom)
                     panAnim.snapTo(nextPan)
@@ -412,6 +481,7 @@ fun PdfReaderScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .onSizeChanged { viewportSize = it }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { showChrome = !showChrome },
@@ -429,10 +499,10 @@ fun PdfReaderScreen(
                     }
                     .transformable(
                         state = transformState,
-                        enabled = zoomScale > 1.02f || scrollMode == ReaderScrollMode.VERTICAL
+                        enabled = isTransformEnabled || scrollMode == ReaderScrollMode.VERTICAL
                     )
             ) {
-                val targetWidthPx = (constraints.maxWidth * zoomScale.coerceAtMost(2f))
+                val targetWidthPx = (constraints.maxWidth * settledZoomBucket)
                     .roundToInt()
                     .coerceIn(720, 2000)
 
@@ -451,10 +521,12 @@ fun PdfReaderScreen(
                 val contentMod = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = zoomScale
-                        scaleY = zoomScale
-                        translationX = panOffset.x
-                        translationY = panOffset.y
+                        val z = zoomAnim.value
+                        val p = panAnim.value
+                        scaleX = z
+                        scaleY = z
+                        translationX = p.x
+                        translationY = p.y
                     }
 
                 if (scrollMode == ReaderScrollMode.VERTICAL) {
@@ -465,7 +537,11 @@ fun PdfReaderScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = contentMod
                     ) {
-                        items(pageCount) { pageIdx ->
+                        items(
+                            count = pageCount,
+                            key = { it },
+                            contentType = { "pdf_page" }
+                        ) { pageIdx ->
                             Box(
                                 modifier = Modifier
                                     .widthIn(max = 980.dp)
@@ -485,7 +561,8 @@ fun PdfReaderScreen(
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 1,
-                        userScrollEnabled = zoomScale <= 1.05f,
+                        userScrollEnabled = !isZoomed,
+                        key = { it },
                         modifier = contentMod
                     ) { pageIdx ->
                         Box(
@@ -520,28 +597,33 @@ fun PdfReaderScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = zoomScale > 1.05f,
+                    visible = isZoomed,
                     enter = DeloMotion.topBarEnter(),
                     exit = DeloMotion.topBarExit(),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(16.dp)
                 ) {
+                    val zoomLabel by remember {
+                        derivedStateOf { "${String.format(Locale.US, "%.1f", zoomAnim.value)}× Reset" }
+                    }
                     Surface(
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.clickable {
+                        onClick = {
                             scope.launch {
                                 launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
                                 launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
                             }
-                        }
+                        },
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(16.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
-                            text = "${String.format("%.1f", zoomScale)}× Reset",
+                            text = zoomLabel,
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -598,23 +680,34 @@ private fun PdfRenderedPageCard(
     nightMode: Boolean,
     renderCache: com.example.engine.PdfRenderCache
 ) {
-    var bitmap by remember(pathOrUri, pageIndex, nightMode) { mutableStateOf<Bitmap?>(null) }
+    val cached = remember(pathOrUri, pageIndex, targetWidthPx, nightMode) {
+        renderCache.getCachedPage(pathOrUri, pageIndex, targetWidthPx, nightMode)
+    }
+    var bitmap by remember(pathOrUri, pageIndex, nightMode) { mutableStateOf(cached) }
+    val pageAlpha = remember(pathOrUri, pageIndex, nightMode) { Animatable(if (cached != null) 1f else 0f) }
 
     LaunchedEffect(pathOrUri, pageIndex, targetWidthPx, nightMode) {
-        bitmap = renderCache.renderPage(pathOrUri, pageIndex, targetWidthPx, nightMode)
+        val hit = renderCache.getCachedPage(pathOrUri, pageIndex, targetWidthPx, nightMode)
+        if (hit != null) {
+            bitmap = hit
+            if (pageAlpha.value < 1f) pageAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val rendered = renderCache.renderPage(pathOrUri, pageIndex, targetWidthPx, nightMode)
+        bitmap = rendered
+        if (rendered != null) {
+            pageAlpha.animateTo(1f, tween(140, easing = DeloMotion.AppleEase))
+        }
     }
 
-    val isReady = bitmap != null && bitmap?.isRecycled == false
-    val pageAlpha by animateFloatAsState(
-        targetValue = if (isReady) 1f else 0f,
-        animationSpec = tween(180, easing = DeloMotion.AppleEase),
-        label = "pdf_page_reveal"
-    )
-
+    val isDark = com.example.ui.theme.LocalDeloDarkTheme.current
     Surface(
         shape = RoundedCornerShape(8.dp),
-        tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = if (nightMode || isDark) 2.dp else 4.dp,
+        border = if (!nightMode && !isDark) {
+            androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else null,
         color = if (nightMode) Color(0xFF1A1D22) else Color.White,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -625,7 +718,7 @@ private fun PdfRenderedPageCard(
                 contentDescription = "Page ${pageIndex + 1}",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { alpha = pageAlpha },
+                    .graphicsLayer { alpha = pageAlpha.value },
                 contentScale = ContentScale.FillWidth
             )
         } else {

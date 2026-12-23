@@ -191,6 +191,7 @@ fun CameraScannerScreen(
     var pendingCropPath by remember { mutableStateOf<String?>(null) }
     var captureErrorMessage by remember { mutableStateOf<String?>(null) }
     var showDiscardBatchDialog by remember { mutableStateOf(false) }
+    var isCapturing by remember { mutableStateOf(false) }
 
     fun handleScannerBack() {
         when {
@@ -219,9 +220,11 @@ fun CameraScannerScreen(
 
     // Bind CameraX
     DisposableEffect(lifecycleOwner, hasCameraPermission) {
+        var disposed = false
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
         val listener = Runnable {
+            if (disposed) return@Runnable
             runCatching {
                 val provider = providerFuture.get()
                 val preview = Preview.Builder().build().also {
@@ -237,12 +240,17 @@ fun CameraScannerScreen(
                     preview,
                     capture
                 )
-                imageCapture = capture
-                camera = cam
+                if (!disposed) {
+                    imageCapture = capture
+                    camera = cam
+                }
             }
         }
         providerFuture.addListener(listener, executor)
         onDispose {
+            disposed = true
+            imageCapture = null
+            camera = null
             if (providerFuture.isDone && !providerFuture.isCancelled) {
                 runCatching { providerFuture.get().unbindAll() }
             }
@@ -269,6 +277,8 @@ fun CameraScannerScreen(
 
     fun takePhoto() {
         val capture = imageCapture ?: return
+        if (isCapturing) return
+        isCapturing = true
         captureErrorMessage = null
         val file = File(container.storageHelper.tempDir, "scan_${UUID.randomUUID()}.jpg")
         val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
@@ -280,38 +290,49 @@ fun CameraScannerScreen(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     when (captureMode) {
                         ScanCaptureMode.SINGLE -> {
+                            isCapturing = false
+                            pendingCropPath?.let { File(it).delete() }
                             pendingCropPath = file.absolutePath
                         }
                         ScanCaptureMode.BATCH -> {
+                            isCapturing = false
                             batchPaths.add(file.absolutePath)
                         }
                         ScanCaptureMode.ID_CARD -> {
                             if (idCardFrontPath == null) {
+                                isCapturing = false
                                 idCardFrontPath = file.absolutePath
                             } else {
-                                val front = idCardFrontPath ?: return
+                                val front = idCardFrontPath ?: run {
+                                    isCapturing = false
+                                    return
+                                }
                                 val mergedFile = File(container.storageHelper.tempDir, "id_${UUID.randomUUID()}.jpg")
                                 scope.launch {
-                                    val composed = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            container.imageEngine.composeIdCardSheet(front, file.absolutePath, mergedFile)
-                                            mergedFile.exists() && mergedFile.length() > 0L
-                                        }.getOrDefault(false)
-                                    }
-                                    withContext(Dispatchers.IO) {
-                                        File(front).delete()
-                                        file.delete()
-                                    }
-                                    idCardFrontPath = null
-                                    if (composed) {
-                                        workspaceViewModel.addFilePaths(
-                                            listOf(mergedFile.absolutePath),
-                                            replaceExisting = !appendMode && workspaceViewModel.images.value.isEmpty()
-                                        )
-                                        onFinishedScanning()
-                                    } else {
-                                        mergedFile.delete()
-                                        captureErrorMessage = "Failed to combine ID card sides. Please try again."
+                                    try {
+                                        val composed = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                container.imageEngine.composeIdCardSheet(front, file.absolutePath, mergedFile)
+                                                mergedFile.exists() && mergedFile.length() > 0L
+                                            }.getOrDefault(false)
+                                        }
+                                        withContext(Dispatchers.IO) {
+                                            File(front).delete()
+                                            file.delete()
+                                        }
+                                        idCardFrontPath = null
+                                        if (composed) {
+                                            workspaceViewModel.addFilePaths(
+                                                listOf(mergedFile.absolutePath),
+                                                replaceExisting = !appendMode && workspaceViewModel.images.value.isEmpty()
+                                            )
+                                            onFinishedScanning()
+                                        } else {
+                                            mergedFile.delete()
+                                            captureErrorMessage = "Failed to combine ID card sides. Please try again."
+                                        }
+                                    } finally {
+                                        isCapturing = false
                                     }
                                 }
                             }
@@ -320,6 +341,7 @@ fun CameraScannerScreen(
                 }
 
                 override fun onError(exception: ImageCaptureException) {
+                    isCapturing = false
                     file.delete()
                     captureErrorMessage = exception.message ?: "Camera capture failed. Try again."
                 }
@@ -554,8 +576,8 @@ fun CameraScannerScreen(
         if (showDiscardBatchDialog) {
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { showDiscardBatchDialog = false },
-                title = { Text("Discard ${batchPaths.size} Scanned Page(s)?") },
-                text = { Text("Leaving the scanner now will discard your unimported batch photos.") },
+                title = { Text("Discard ${batchPaths.size} scanned page${if (batchPaths.size == 1) "" else "s"}?") },
+                text = { Text("You'll lose the pages you just scanned if you leave now.") },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -616,14 +638,20 @@ private fun PerspectiveCropScreen(
             }
             bmp to detected
         }
+        val previous = previewBitmap
         previewBitmap = loaded.first
+        if (previous != null && previous !== loaded.first && !previous.isRecycled) {
+            previous.recycle()
+        }
         corners = loaded.second
         isDetecting = false
     }
 
     DisposableEffect(imagePath) {
         onDispose {
-            previewBitmap?.takeIf { !it.isRecycled }?.recycle()
+            val old = previewBitmap
+            previewBitmap = null
+            old?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
@@ -656,13 +684,20 @@ private fun PerspectiveCropScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(
                     onClick = {
-                        val bmp = previewBitmap ?: return@OutlinedButton
+                        val bmp = previewBitmap?.takeIf { !it.isRecycled } ?: return@OutlinedButton
+                        val snapshot = runCatching {
+                            bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull() ?: return@OutlinedButton
                         isDetecting = true
                         scope.launch {
-                            corners = withContext(Dispatchers.Default) {
-                                container.imageEngine.autoDetectPageBounds(bmp)
+                            try {
+                                corners = withContext(Dispatchers.Default) {
+                                    container.imageEngine.autoDetectPageBounds(snapshot)
+                                }
+                            } finally {
+                                if (!snapshot.isRecycled) snapshot.recycle()
+                                isDetecting = false
                             }
-                            isDetecting = false
                         }
                     },
                     enabled = !isDetecting
@@ -750,12 +785,16 @@ private fun PerspectiveCropScreen(
                                     container.performanceProfile.maxExportLongEdgeCapPx.coerceAtMost(2400)
                                 )
                                 if (full != null) {
-                                    val warped = container.imageEngine.warpPerspective(full, corners)
-                                    FileOutputStream(warpedFile).use { out ->
-                                        warped.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                    var warped: Bitmap? = null
+                                    try {
+                                        warped = container.imageEngine.warpPerspective(full, corners)
+                                        FileOutputStream(warpedFile).use { out ->
+                                            warped.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                        }
+                                    } finally {
+                                        if (warped != null && warped !== full && !warped.isRecycled) warped.recycle()
+                                        if (!full.isRecycled) full.recycle()
                                     }
-                                    if (warped !== full) warped.recycle()
-                                    full.recycle()
                                 }
                                 warpedFile.exists() && warpedFile.length() > 0L
                             }.getOrDefault(false)

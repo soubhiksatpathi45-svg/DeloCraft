@@ -47,15 +47,21 @@ class PdfRepository(
         }
 
         // 2. Scan device MediaStore + DeloCraft folders (skipping re-inspection for unchanged PDFs)
-        val existingByPath = existing.associateBy { it.filePath }
-        val existingByUri = existing.mapNotNull { doc -> doc.contentUri?.let { it to doc } }.toMap()
-        val knownMetadata = existingByPath.mapValues { (_, doc) ->
-            com.example.data.local.CachedPdfMeta(
-                fileSizeBytes = doc.fileSizeBytes,
-                modifiedAt = doc.modifiedAt,
-                pageCount = doc.pageCount,
-                isPasswordProtected = doc.isPasswordProtected
-            )
+        val missingIdSet = missingIds.toSet()
+        val aliveExisting = if (missingIdSet.isEmpty()) existing else existing.filter { it.id !in missingIdSet }
+        val existingByPath = aliveExisting.associateBy { it.filePath }
+        val existingByUri = aliveExisting.mapNotNull { doc -> doc.contentUri?.let { it to doc } }.toMap()
+        val knownMetadata = buildMap<String, com.example.data.local.CachedPdfMeta>(aliveExisting.size * 2) {
+            for (doc in aliveExisting) {
+                val meta = com.example.data.local.CachedPdfMeta(
+                    fileSizeBytes = doc.fileSizeBytes,
+                    modifiedAt = doc.modifiedAt,
+                    pageCount = doc.pageCount,
+                    isPasswordProtected = doc.isPasswordProtected
+                )
+                put(doc.filePath, meta)
+                doc.contentUri?.let { put(it, meta) }
+            }
         }
         val scanned = scanner.scanDevicePdfs(knownMetadata)
         for (info in scanned) {

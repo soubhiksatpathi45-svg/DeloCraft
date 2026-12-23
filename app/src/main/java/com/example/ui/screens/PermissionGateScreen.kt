@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -120,9 +120,12 @@ fun PermissionGateScreen(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
             bottomBar = {
                 Surface(
-                    tonalElevation = 2.dp,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                    tonalElevation = 0.dp,
+                    shadowElevation = 4.dp,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
                 ) {
+                Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -177,10 +180,11 @@ fun PermissionGateScreen(
                         }
                     }
                 }
+                }
             }
         }
     ) { innerPadding ->
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -221,7 +225,7 @@ fun PermissionGateScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "100% Offline • Zero Uploads",
+                            text = "Works offline",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -251,18 +255,18 @@ fun PermissionGateScreen(
                     ) {
                         PermissionBenefitRow(
                             icon = Icons.Filled.FolderCopy,
-                            title = "Find Every PDF Automatically",
-                            description = "Discover PDFs across Downloads, Documents, and folders without hunting manually."
+                            title = "See all your PDFs",
+                            description = "Pulls in files from Downloads and Documents so you don't have to dig."
                         )
                         PermissionBenefitRow(
                             icon = Icons.Filled.EditNote,
-                            title = "Organize, Rename & Annotate",
-                            description = "Save, merge, split, compress, and sign files directly in Documents/DeloCraft/."
+                            title = "Edit and save in place",
+                            description = "Merge, split, compress, and sign files right into Documents/DeloCraft/."
                         )
                         PermissionBenefitRow(
                             icon = Icons.Filled.Lock,
-                            title = "Private Local Processing",
-                            description = "Your documents never leave your device—everything works in Airplane Mode."
+                            title = "Works without internet",
+                            description = "Everything runs on your phone, even in Airplane Mode."
                         )
                     }
                 }

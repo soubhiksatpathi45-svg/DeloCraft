@@ -36,13 +36,44 @@ class ShareAndPrintHelper(
         runCatching { context.startActivity(chooser) }
     }
 
+    fun openWithExternalApp(doc: PdfDocument) {
+        val uri = resolveShareUri(doc) ?: return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Open ${doc.displayName}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun shareToWhatsApp(doc: PdfDocument) {
+        val uri = resolveShareUri(doc) ?: return
+        val waIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, doc.displayName)
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(waIntent)
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            sharePdf(doc)
+        }
+    }
+
     fun shareMultiplePdfs(docs: List<PdfDocument>) {
-        val uris = ArrayList(docs.mapNotNull { resolveShareUri(it) })
-        if (uris.isEmpty()) return
-        if (uris.size == 1) {
-            sharePdf(docs.first())
+        val resolved = docs.mapNotNull { doc -> resolveShareUri(doc)?.let { uri -> doc to uri } }
+        if (resolved.isEmpty()) return
+        if (resolved.size == 1) {
+            sharePdf(resolved.first().first)
             return
         }
+        val uris = ArrayList(resolved.map { it.second })
         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "application/pdf"
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)

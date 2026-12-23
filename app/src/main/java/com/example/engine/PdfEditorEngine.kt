@@ -217,8 +217,11 @@ class PdfEditorEngine(
                         // 3. Burn signature images
                         for (sig in pageSigs) {
                             val bmp = BitmapFactory.decodeFile(sig.imagePath) ?: continue
-                            val pdImg = LosslessFactory.createFromImage(pd, bmp)
-                            bmp.recycle()
+                            val pdImg = try {
+                                LosslessFactory.createFromImage(pd, bmp)
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
                             val sigW = sig.widthNorm * visualW
                             val sigH = sig.heightNorm * visualH
                             val topLeft = mapNormToPdf(sig.xNorm, sig.yNorm, cropBox, rotation)
@@ -423,10 +426,13 @@ class PdfEditorEngine(
                                     val w = (page.width * fitScale).roundToInt().coerceAtLeast(64)
                                     val h = (page.height * fitScale).roundToInt().coerceAtLeast(64)
                                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                    bmp.eraseColor(android.graphics.Color.WHITE)
-                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                    val bytes = imageEngine.compressBitmapToJpegBytes(bmp, tier.jpegQuality)
-                                    bmp.recycle()
+                                    val bytes = try {
+                                        bmp.eraseColor(android.graphics.Color.WHITE)
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                        imageEngine.compressBitmapToJpegBytes(bmp, tier.jpegQuality)
+                                    } finally {
+                                        if (!bmp.isRecycled) bmp.recycle()
+                                    }
 
                                     val pdPage = PDPage(PDRectangle(page.width.toFloat(), page.height.toFloat()))
                                     targetDoc.addPage(pdPage)
@@ -543,23 +549,30 @@ class PdfEditorEngine(
                             currentCoroutineContext().ensureActive()
                             if (spec.originalPageIndex != null) {
                                 val imported = targetDoc.importPage(sourceDoc.getPage(spec.originalPageIndex))
-                                imported.rotation = (imported.rotation + spec.extraRotationDeg) % 360
+                                imported.rotation = ((imported.rotation + spec.extraRotationDeg) % 360 + 360) % 360
                             } else if (spec.newImagePath != null) {
                                 val bmp = imageEngine.decodeSampledBitmap(
                                     spec.newImagePath,
                                     min(2000, profile.maxExportLongEdgeCapPx),
                                     preferRgb565 = profile.isBudgetTier
                                 ) ?: continue
-                                val rotatedBmp = if (spec.extraRotationDeg != 0) {
-                                    val m = android.graphics.Matrix().apply { postRotate(spec.extraRotationDeg.toFloat()) }
-                                    val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                                    bmp.recycle()
-                                    r
-                                } else bmp
-                                val bytes = imageEngine.compressBitmapToJpegBytes(rotatedBmp, 85)
+                                var rotatedBmp: Bitmap = bmp
+                                val bytes: ByteArray
                                 val w = 595.28f
-                                val h = w * (rotatedBmp.height.toFloat() / rotatedBmp.width.toFloat().coerceAtLeast(1f))
-                                rotatedBmp.recycle()
+                                val h: Float
+                                try {
+                                    if (spec.extraRotationDeg != 0) {
+                                        val m = android.graphics.Matrix().apply { postRotate(spec.extraRotationDeg.toFloat()) }
+                                        val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                                        if (r !== bmp && !bmp.isRecycled) bmp.recycle()
+                                        rotatedBmp = r
+                                    }
+                                    bytes = imageEngine.compressBitmapToJpegBytes(rotatedBmp, 85)
+                                    h = w * (rotatedBmp.height.toFloat() / rotatedBmp.width.toFloat().coerceAtLeast(1f))
+                                } finally {
+                                    if (!rotatedBmp.isRecycled) rotatedBmp.recycle()
+                                    if (rotatedBmp !== bmp && !bmp.isRecycled) bmp.recycle()
+                                }
                                 val page = PDPage(PDRectangle(w, h))
                                 targetDoc.addPage(page)
                                 val pdImg = ByteArrayInputStream(bytes).use { JPEGFactory.createFromStream(targetDoc, it) }
@@ -784,6 +797,7 @@ class PdfEditorEngine(
                     PdfRenderer(pfd).use { renderer ->
                         val indices = pageIndices?.filter { it in 0 until renderer.pageCount }
                             ?: (0 until renderer.pageCount).toList()
+                        require(indices.isNotEmpty()) { "No valid pages selected for export." }
                         for (idx in indices) {
                             currentCoroutineContext().ensureActive()
                             renderer.openPage(idx).use { page ->
@@ -823,6 +837,7 @@ class PdfEditorEngine(
                 put(MediaStore.Images.Media.DISPLAY_NAME, "$name.$ext")
                 put(MediaStore.Images.Media.MIME_TYPE, mime)
                 put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DeloCraft")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
@@ -832,6 +847,9 @@ class PdfEditorEngine(
                     out.use { stream ->
                         check(bitmap.compress(format, 94, stream)) { "Failed to encode image." }
                     }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    context.contentResolver.update(uri, values, null, null)
                     return
                 } catch (t: Throwable) {
                     runCatching { context.contentResolver.delete(uri, null, null) }
@@ -871,6 +889,7 @@ class PdfEditorEngine(
 
     companion object {
         fun parsePageRanges(spec: String, maxPages: Int): List<Int> {
+            if (maxPages <= 0) return emptyList()
             val result = linkedSetOf<Int>()
             for (token in spec.split(",")) {
                 val trimmed = token.trim()
@@ -880,8 +899,11 @@ class PdfEditorEngine(
                     if (parts.size == 2) {
                         val start = parts[0].trim().toIntOrNull() ?: continue
                         val end = parts[1].trim().toIntOrNull() ?: continue
-                        val lo = min(start, end).coerceIn(1, maxPages)
-                        val hi = max(start, end).coerceIn(1, maxPages)
+                        val rawLo = min(start, end)
+                        val rawHi = max(start, end)
+                        if (rawHi < 1 || rawLo > maxPages) continue
+                        val lo = rawLo.coerceIn(1, maxPages)
+                        val hi = rawHi.coerceIn(1, maxPages)
                         for (p in lo..hi) result.add(p)
                     }
                 } else {

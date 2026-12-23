@@ -1,9 +1,11 @@
 package com.example
 
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -74,9 +76,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun enableHighRefreshRate() {
+        runCatching {
+            val dm = getSystemService(DisplayManager::class.java)
+            val disp = dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: return
+            val currentMode = disp.mode
+            val bestMode = disp.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.refreshRate > currentMode.refreshRate + 1f) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableHighRefreshRate()
 
         if (savedInstanceState == null) {
             pendingIncomingPdfUri.value = extractPdfUri(intent)
@@ -93,7 +115,9 @@ class MainActivity : ComponentActivity() {
                 DevicePerformanceProfile.detect(context, prefs.performanceMode)
             }
             LaunchedEffect(profile) {
-                appContainer.applyPerformanceMode(prefs.performanceMode)
+                if (appContainer.performanceProfile != profile) {
+                    appContainer.applyPerformanceMode(prefs.performanceMode)
+                }
             }
 
             DeloCraftTheme(
@@ -200,7 +224,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         PermissionGateScreen(
                             onPermissionGranted = {
-                                homeViewModel.refreshDevicePdfs()
+                                homeViewModel.refreshDevicePdfs(force = true)
                                 navController.navigate(DeloRoute.Home) {
                                     popUpTo(DeloRoute.PermissionGate) { inclusive = true }
                                 }
@@ -294,6 +318,14 @@ class MainActivity : ComponentActivity() {
                             appendMode = route.appendMode,
                             workspaceViewModel = workspaceViewModel,
                             onBack = { navController.popBackStack() },
+                            onOpenCamera = {
+                                navController.navigate(
+                                    DeloRoute.CameraScanner(
+                                        appendMode = route.appendMode,
+                                        startInIdCardMode = false
+                                    )
+                                )
+                            },
                             onImported = {
                                 if (route.appendMode) {
                                     navController.popBackStack()
@@ -365,6 +397,11 @@ class MainActivity : ComponentActivity() {
                             container = appContainer,
                             onOpenPdf = { docId ->
                                 navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            },
+                            onOpenAnnotator = { docId, toolName ->
+                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName)) {
                                     popUpTo(DeloRoute.Home)
                                 }
                             },

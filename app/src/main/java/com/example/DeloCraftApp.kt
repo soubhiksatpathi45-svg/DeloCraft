@@ -116,7 +116,7 @@ class DeloCraftApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .allowRgb565(true)
-            .crossfade(if (profile.isBudgetTier) 120 else 200)
+            .crossfade(!profile.isBudgetTier)
             .respectCacheHeaders(false)
             .build()
     }

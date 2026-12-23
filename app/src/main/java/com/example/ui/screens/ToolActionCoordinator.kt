@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +53,10 @@ import com.example.ui.components.DeloToolId
 import com.example.ui.components.PasswordPromptDialog
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.theme.DeloSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ToolActionController(
     val launchTool: (DeloToolId) -> Unit
@@ -103,72 +107,90 @@ fun rememberToolActionController(
     val docxPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || workingLabel != null) return@rememberLauncherForActivityResult
         scope.launch {
             workingLabel = "Converting document to PDF…"
-            val baseName = resolveBaseFileName(context, uri, "Document")
-            container.officeConversionEngine.docxToPdf(uri.toString(), baseName)
-                .onSuccess { res ->
-                    val created = container.pdfRepository.registerCreatedPdf(
-                        res.filePath, res.contentUri, res.displayName,
-                        res.fileSizeBytes, res.pageCount, false
-                    )
-                    workingLabel = null
-                    onNavigateToReader(created.id)
-                }
-                .onFailure { err ->
-                    workingLabel = null
-                    snackbarHostState.showSnackbar(err.message ?: "Could not convert document to PDF.")
-                }
+            try {
+                val baseName = withContext(Dispatchers.IO) { resolveBaseFileName(context, uri, "Document") }
+                container.officeConversionEngine.docxToPdf(uri.toString(), baseName)
+                    .onSuccess { res ->
+                        val created = container.pdfRepository.registerCreatedPdf(
+                            res.filePath, res.contentUri, res.displayName,
+                            res.fileSizeBytes, res.pageCount, false
+                        )
+                        workingLabel = null
+                        onNavigateToReader(created.id)
+                    }
+                    .onFailure { err ->
+                        workingLabel = null
+                        snackbarHostState.showSnackbar(err.message ?: "Could not convert document to PDF.")
+                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                workingLabel = null
+            }
         }
     }
 
     val pptPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || workingLabel != null) return@rememberLauncherForActivityResult
         scope.launch {
             workingLabel = "Converting slides to PDF…"
-            val baseName = resolveBaseFileName(context, uri, "Presentation")
-            container.officeConversionEngine.pptToPdf(uri.toString(), baseName)
-                .onSuccess { res ->
-                    val created = container.pdfRepository.registerCreatedPdf(
-                        res.filePath, res.contentUri, res.displayName,
-                        res.fileSizeBytes, res.pageCount, false
-                    )
-                    workingLabel = null
-                    onNavigateToReader(created.id)
-                }
-                .onFailure { err ->
-                    workingLabel = null
-                    snackbarHostState.showSnackbar(err.message ?: "Could not convert PowerPoint to PDF.")
-                }
+            try {
+                val baseName = withContext(Dispatchers.IO) { resolveBaseFileName(context, uri, "Presentation") }
+                container.officeConversionEngine.pptToPdf(uri.toString(), baseName)
+                    .onSuccess { res ->
+                        val created = container.pdfRepository.registerCreatedPdf(
+                            res.filePath, res.contentUri, res.displayName,
+                            res.fileSizeBytes, res.pageCount, false
+                        )
+                        workingLabel = null
+                        onNavigateToReader(created.id)
+                    }
+                    .onFailure { err ->
+                        workingLabel = null
+                        snackbarHostState.showSnackbar(err.message ?: "Could not convert PowerPoint to PDF.")
+                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                workingLabel = null
+            }
         }
     }
 
     fun executeOfficeExport(doc: PdfDocument, action: PendingPdfPickAction, password: String?) {
+        if (workingLabel != null) return
         scope.launch {
             workingLabel = if (action == PendingPdfPickAction.PDF_TO_WORD) {
                 "Extracting pages to Word (.docx)…"
             } else {
                 "Rendering slides to PowerPoint (.pptx)…"
             }
-            val result = if (action == PendingPdfPickAction.PDF_TO_WORD) {
-                container.officeConversionEngine.pdfToWord(doc, password)
-            } else {
-                container.officeConversionEngine.pdfToPpt(doc, password)
-            }
-            workingLabel = null
-            result.onSuccess { exported ->
-                passwordPromptDoc = null
-                passwordError = null
-                officeExportResult = exported
-            }.onFailure { err ->
-                if (doc.isPasswordProtected && password != null) {
-                    passwordError = "Incorrect password or unable to decrypt."
+            try {
+                val result = if (action == PendingPdfPickAction.PDF_TO_WORD) {
+                    container.officeConversionEngine.pdfToWord(doc, password)
                 } else {
-                    snackbarHostState.showSnackbar(err.message ?: "Export failed.")
+                    container.officeConversionEngine.pdfToPpt(doc, password)
                 }
+                result.onSuccess { exported ->
+                    passwordPromptDoc = null
+                    passwordError = null
+                    officeExportResult = exported
+                }.onFailure { err ->
+                    if (doc.isPasswordProtected && password != null) {
+                        passwordError = "Incorrect password or unable to decrypt."
+                    } else {
+                        snackbarHostState.showSnackbar(err.message ?: "Export failed.")
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                workingLabel = null
             }
         }
     }
@@ -254,7 +276,7 @@ fun rememberToolActionController(
     workingLabel?.let { label ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Working Offline") },
+            title = { Text("Working on it…") },
             text = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -323,11 +345,19 @@ fun rememberToolActionController(
         )
     }
 
+    val currentOnNavigateToGallery by rememberUpdatedState(onNavigateToGallery)
+    val currentOnNavigateToCamera by rememberUpdatedState(onNavigateToCamera)
+    val currentOnNavigateToTools by rememberUpdatedState(onNavigateToTools)
+    val currentOnNavigateToToolsHub by rememberUpdatedState(onNavigateToToolsHub)
+    val currentDocxPicker by rememberUpdatedState(docxPickerLauncher)
+    val currentPptPicker by rememberUpdatedState(pptPickerLauncher)
+    val currentImportPdfPicker by rememberUpdatedState(importPdfLauncher)
+
     return remember {
         ToolActionController { toolId ->
             when (toolId) {
-                DeloToolId.IMAGE_TO_PDF -> onNavigateToGallery()
-                DeloToolId.DOCX_TO_PDF -> docxPickerLauncher.launch(
+                DeloToolId.IMAGE_TO_PDF -> currentOnNavigateToGallery()
+                DeloToolId.DOCX_TO_PDF -> currentDocxPicker.launch(
                     arrayOf(
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         "application/msword",
@@ -335,7 +365,7 @@ fun rememberToolActionController(
                         "application/octet-stream"
                     )
                 )
-                DeloToolId.PPT_TO_PDF -> pptPickerLauncher.launch(
+                DeloToolId.PPT_TO_PDF -> currentPptPicker.launch(
                     arrayOf(
                         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                         "application/vnd.ms-powerpoint",
@@ -346,23 +376,23 @@ fun rememberToolActionController(
                 DeloToolId.PDF_TO_WORD -> pendingPickAction = PendingPdfPickAction.PDF_TO_WORD
                 DeloToolId.PDF_TO_PPT -> pendingPickAction = PendingPdfPickAction.PDF_TO_PPT
 
-                DeloToolId.SMART_SCAN -> onNavigateToCamera(false)
-                DeloToolId.SCAN_ID_CARD -> onNavigateToCamera(true)
-                DeloToolId.IMPORT_PDF -> importPdfLauncher.launch(arrayOf("application/pdf"))
+                DeloToolId.SMART_SCAN -> currentOnNavigateToCamera(false)
+                DeloToolId.SCAN_ID_CARD -> currentOnNavigateToCamera(true)
+                DeloToolId.IMPORT_PDF -> currentImportPdfPicker.launch(arrayOf("application/pdf"))
                 DeloToolId.PRINT_PDF -> pendingPickAction = PendingPdfPickAction.PRINT_PDF
 
-                DeloToolId.MERGE_PDF -> onNavigateToTools(PdfToolCategory.MERGE.ordinal, -1L, false)
-                DeloToolId.COMPRESS -> onNavigateToTools(PdfToolCategory.COMPRESS.ordinal, -1L, false)
+                DeloToolId.MERGE_PDF -> currentOnNavigateToTools(PdfToolCategory.MERGE.ordinal, -1L, false)
+                DeloToolId.COMPRESS -> currentOnNavigateToTools(PdfToolCategory.COMPRESS.ordinal, -1L, false)
                 DeloToolId.DOODLE -> pendingPickAction = PendingPdfPickAction.DOODLE
                 DeloToolId.ADD_TEXT -> pendingPickAction = PendingPdfPickAction.ADD_TEXT
                 DeloToolId.SIGNATURE -> pendingPickAction = PendingPdfPickAction.SIGNATURE
-                DeloToolId.LOCK_PDF -> onNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, -1L, false)
-                DeloToolId.UNLOCK_PDF -> onNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, -1L, true)
-                DeloToolId.MANAGE_PAGES -> onNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, -1L, false)
-                DeloToolId.SPLIT_PDF -> onNavigateToTools(PdfToolCategory.SPLIT.ordinal, -1L, false)
-                DeloToolId.PAGES_PER_SHEET -> onNavigateToTools(PdfToolCategory.PAGES_PER_SHEET.ordinal, -1L, false)
+                DeloToolId.LOCK_PDF -> currentOnNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, -1L, false)
+                DeloToolId.UNLOCK_PDF -> currentOnNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, -1L, true)
+                DeloToolId.MANAGE_PAGES -> currentOnNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, -1L, false)
+                DeloToolId.SPLIT_PDF -> currentOnNavigateToTools(PdfToolCategory.SPLIT.ordinal, -1L, false)
+                DeloToolId.PAGES_PER_SHEET -> currentOnNavigateToTools(PdfToolCategory.PAGES_PER_SHEET.ordinal, -1L, false)
 
-                DeloToolId.MORE -> onNavigateToToolsHub()
+                DeloToolId.MORE -> currentOnNavigateToToolsHub()
             }
         }
     }

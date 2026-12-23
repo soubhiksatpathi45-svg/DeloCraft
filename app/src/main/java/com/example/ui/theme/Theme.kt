@@ -22,14 +22,14 @@ val LocalDeloDarkTheme = compositionLocalOf { true }
 val LocalReducedGlassEffects = compositionLocalOf { false }
 
 private val DeloLightColorScheme = lightColorScheme(
-    primary = DeloCrimson,
+    primary = DeloCrimsonInk,
     onPrimary = Color.White,
     primaryContainer = DeloCrimsonContainerLight,
     onPrimaryContainer = DeloOnCrimsonContainerLight,
-    secondary = DeloSapphire,
+    secondary = DeloSapphireInk,
     onSecondary = Color.White,
-    secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = DeloSlate,
+    secondaryContainer = Color(0xFFE6EEFE),
+    onSecondaryContainer = Color(0xFF122C7A),
     tertiary = DeloSapphireDark,
     onTertiary = Color.White,
     background = LightBackground,
@@ -39,13 +39,16 @@ private val DeloLightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightTextSecondary,
     surfaceContainerLowest = LightSurface,
-    surfaceContainerLow = Color(0xFFF8FAFF),
+    surfaceContainerLow = LightSurfaceContainerLow,
     surfaceContainer = LightSurfaceVariant,
-    surfaceContainerHigh = Color(0xFFE0E7F4),
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    surfaceContainerHighest = LightSurfaceContainerHighest,
     outline = LightOutline,
     outlineVariant = LightOutlineVariant,
     error = DeloCrimsonDark,
-    onError = Color.White
+    onError = Color.White,
+    errorContainer = LightErrorContainer,
+    onErrorContainer = LightOnErrorContainer
 )
 
 private val DeloDarkColorScheme = darkColorScheme(
@@ -68,11 +71,14 @@ private val DeloDarkColorScheme = darkColorScheme(
     surfaceContainerLowest = DarkBackground,
     surfaceContainerLow = DarkSurface,
     surfaceContainer = DarkSurfaceVariant,
-    surfaceContainerHigh = Color(0xFF283044),
+    surfaceContainerHigh = DarkSurfaceContainerHigh,
+    surfaceContainerHighest = DarkSurfaceContainerHighest,
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
-    error = Color(0xFFFF6B6B),
-    onError = DarkBackground
+    error = DarkError,
+    onError = DarkBackground,
+    errorContainer = DarkErrorContainer,
+    onErrorContainer = DarkOnErrorContainer
 )
 
 val DeloShapes = Shapes(

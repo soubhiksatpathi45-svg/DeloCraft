@@ -1,23 +1,45 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.data.local.StorageHelper
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.HomeTab
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.SortDirection
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Immutable
+data class PdfListRowModel(
+    val doc: PdfDocument,
+    val metaText: String,
+    val gridMetaText: String,
+    val pageBadgeText: String
+)
+
+private val RowDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM/dd HH:mm", Locale.US)
+}
 
 data class HomeUiState(
     val selectedTab: HomeTab = HomeTab.ALL,
@@ -39,30 +61,60 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val preferences: StateFlow<AppPreferences> = container.preferencesRepository.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
 
-    private val rawDocsFlow = combine(
+    private data class QueryCriteria(
+        val selectedTab: HomeTab,
+        val searchQuery: String,
+        val sortOption: SortOption
+    )
+
+    private val queryCriteriaFlow = _uiState
+        .map { QueryCriteria(it.selectedTab, it.searchQuery, it.sortOption) }
+        .distinctUntilChanged()
+
+    private val rawRowsFlow = combine(
         container.pdfRepository.allPdfs,
         container.pdfRepository.createdPdfs,
         container.pdfRepository.recentPdfs,
         container.pdfRepository.favoritePdfs,
-        _uiState
-    ) { all, created, recent, favs, state ->
-        val base = when (state.selectedTab) {
+        queryCriteriaFlow
+    ) { all, created, recent, favs, criteria ->
+        val base = when (criteria.selectedTab) {
             HomeTab.ALL -> all
             HomeTab.CREATED -> created
             HomeTab.RECENT -> recent
             HomeTab.FAVORITES -> favs
         }
-        val filtered = if (state.searchQuery.isBlank()) {
+        val filtered = if (criteria.searchQuery.isBlank()) {
             base
         } else {
-            val q = state.searchQuery.trim().lowercase()
+            val q = criteria.searchQuery.trim().lowercase()
             base.filter { it.displayName.lowercase().contains(q) }
         }
-        applySort(filtered, state.sortOption, state.selectedTab)
-    }
+        val sorted = applySort(filtered, criteria.sortOption, criteria.selectedTab)
+        val dateFmt = RowDateFormatter.get()
+        sorted.map { doc ->
+            val dateStr = dateFmt?.format(Date(doc.modifiedAt)).orEmpty()
+            val sizeStr = StorageHelper.formatFileSize(doc.fileSizeBytes)
+            PdfListRowModel(
+                doc = doc,
+                metaText = "$dateStr   $sizeStr",
+                gridMetaText = "$sizeStr • ${if (doc.pageCount > 0) "${doc.pageCount}p" else "Locked"}",
+                pageBadgeText = if (doc.pageCount > 0) "${doc.pageCount}" else "Lock"
+            )
+        }
+    }.flowOn(Dispatchers.Default)
 
-    val displayedDocs: StateFlow<List<PdfDocument>> = rawDocsFlow
+    val displayedRows: StateFlow<List<PdfListRowModel>> = rawRowsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val displayedDocs: StateFlow<List<PdfDocument>> = displayedRows
+        .map { rows -> rows.map { it.doc } }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private var syncJob: Job? = null
+    private var lastSyncAtMs: Long = 0L
+    private var isMerging = false
 
     init {
         viewModelScope.launch {
@@ -70,14 +122,25 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 _uiState.update { it.copy(isGridView = prefs.isGridView) }
             }
         }
-        refreshDevicePdfs()
+        refreshDevicePdfs(force = true)
     }
 
-    fun refreshDevicePdfs() {
-        viewModelScope.launch {
+    fun refreshDevicePdfs(force: Boolean = false) {
+        if (syncJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (!force && lastSyncAtMs > 0L && (now - lastSyncAtMs) < SYNC_COOLDOWN_MS) return
+        lastSyncAtMs = now
+        syncJob = viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            container.pdfRepository.syncWithDevice()
-            _uiState.update { it.copy(isSyncing = false) }
+            try {
+                container.pdfRepository.syncWithDevice()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep existing library intact if storage access is temporarily unavailable
+            } finally {
+                _uiState.update { it.copy(isSyncing = false) }
+            }
         }
     }
 
@@ -191,6 +254,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun deleteDocuments(docs: List<PdfDocument>) {
+        if (docs.isEmpty()) {
+            clearSelection()
+            return
+        }
         viewModelScope.launch {
             container.pdfRepository.deleteDocuments(docs)
             clearSelection()
@@ -199,28 +266,34 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun mergeSelected(docs: List<PdfDocument>, outputName: String, onDone: (PdfDocument) -> Unit) {
+        if (isMerging) return
         val selected = docs.filter { it.id in _uiState.value.selectedIds }
         if (selected.size < 2) {
             showMessage("Select at least 2 PDFs to merge.")
             return
         }
+        isMerging = true
         viewModelScope.launch {
-            container.pdfEditorEngine.mergePdfs(selected, outputName)
-                .onSuccess { res ->
-                    val created = container.pdfRepository.registerCreatedPdf(
-                        filePath = res.filePath,
-                        contentUri = res.contentUri,
-                        displayName = res.displayName,
-                        fileSizeBytes = res.fileSizeBytes,
-                        pageCount = res.pageCount,
-                        isPasswordProtected = false
-                    )
-                    clearSelection()
-                    onDone(created)
-                }
-                .onFailure {
-                    showMessage(it.message ?: "Merge failed.")
-                }
+            try {
+                container.pdfEditorEngine.mergePdfs(selected, outputName)
+                    .onSuccess { res ->
+                        val created = container.pdfRepository.registerCreatedPdf(
+                            filePath = res.filePath,
+                            contentUri = res.contentUri,
+                            displayName = res.displayName,
+                            fileSizeBytes = res.fileSizeBytes,
+                            pageCount = res.pageCount,
+                            isPasswordProtected = false
+                        )
+                        clearSelection()
+                        onDone(created)
+                    }
+                    .onFailure {
+                        showMessage(it.message ?: "Merge failed.")
+                    }
+            } finally {
+                isMerging = false
+            }
         }
     }
 
@@ -273,6 +346,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     companion object {
+        private const val SYNC_COOLDOWN_MS = 4_000L
+
         fun factory(container: AppContainer) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

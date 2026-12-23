@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppPreferences
@@ -15,8 +16,10 @@ import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ReaderScrollMode
 import com.example.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "delocraft_prefs")
 
@@ -32,7 +35,11 @@ class PreferencesRepository(private val context: Context) {
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
     }
 
-    val preferences: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
+    val preferences: Flow<AppPreferences> = context.dataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
         val recentSearches = prefs[Keys.RECENT_SEARCHES]?.let { json ->
             runCatching { Json.decodeFromString<List<String>>(json) }.getOrDefault(emptyList())
         } ?: emptyList()

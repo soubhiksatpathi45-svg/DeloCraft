@@ -55,7 +55,8 @@ class PdfGeneratorEngine(
     suspend fun estimateOutputSizeBytes(
         images: List<WorkspaceImage>,
         tier: CompressionTier,
-        customJpegQuality: Int? = null
+        customJpegQuality: Int? = null,
+        reduceSizeFurther: Boolean = false
     ): Long = withContext(Dispatchers.IO) {
         if (images.isEmpty()) return@withContext 0L
         val sampleCount = min(images.size, 3)
@@ -63,21 +64,29 @@ class PdfGeneratorEngine(
         for (i in 0 until sampleCount) {
             val img = images[i]
             val pageTier = img.editConfig.compressionTierOverride ?: tier
-            val quality = if (img.editConfig.compressionTierOverride != null) {
+            val baseQuality = if (img.editConfig.compressionTierOverride != null) {
                 pageTier.jpegQuality
             } else {
                 (customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
             }
+            val quality = if (reduceSizeFurther) (baseQuality - 12).coerceAtLeast(22) else baseQuality
+            val rawEdge = min(pageTier.maxLongEdgePx, 1600)
+            val estEdge = if (reduceSizeFurther) (rawEdge * 0.78f).toInt().coerceAtLeast(720) else rawEdge
             val bmp = imageEngine.processBitmapForExport(
                 img.sourcePath,
                 img.editConfig,
-                min(pageTier.maxLongEdgePx, 1600)
+                estEdge
             )
             if (bmp != null) {
-                val compressed = imageEngine.compressBitmapToJpegBytes(bmp, quality)
-                val baseW = bmp.width
-                val baseH = bmp.height
-                bmp.recycle()
+                val (compressed, baseW, baseH) = try {
+                    Triple(
+                        imageEngine.compressBitmapToJpegBytes(bmp, quality),
+                        bmp.width,
+                        bmp.height
+                    )
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
                 // Scale factor if ORIGINAL or HIGH is capped above 1600px
                 val (origW, origH) = imageEngine.decodeImageDimensions(img.sourcePath)
                 val actualLong = max(origW, origH).coerceAtLeast(1)
@@ -119,11 +128,23 @@ class PdfGeneratorEngine(
                         onProgress(index + 1, totalImages)
 
                         val pageTier = item.editConfig.compressionTierOverride ?: config.compressionTier
-                        val effectiveMaxEdge = min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
-                        val effectiveQuality = if (item.editConfig.compressionTierOverride != null) {
+                        val baseMaxEdge = min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx)
+                        val effectiveMaxEdge = if (config.reduceSizeFurther && baseMaxEdge != Int.MAX_VALUE) {
+                            (baseMaxEdge * 0.78f).toInt().coerceAtLeast(720)
+                        } else if (config.reduceSizeFurther) {
+                            1600
+                        } else {
+                            baseMaxEdge
+                        }
+                        val baseQuality = if (item.editConfig.compressionTierOverride != null) {
                             pageTier.jpegQuality
                         } else {
                             (config.customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
+                        }
+                        val effectiveQuality = if (config.reduceSizeFurther) {
+                            (baseQuality - 12).coerceAtLeast(22)
+                        } else {
+                            baseQuality
                         }
 
                         val bitmap = imageEngine.processBitmapForExport(
@@ -133,10 +154,15 @@ class PdfGeneratorEngine(
                             preferRgb565 = profile.isBudgetTier
                         ) ?: continue
 
-                        val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
-                        val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
-                        val jpegBytes = imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
-                        bitmap.recycle()
+                        val (imgW, imgH, jpegBytes) = try {
+                            Triple(
+                                bitmap.width.toFloat().coerceAtLeast(1f),
+                                bitmap.height.toFloat().coerceAtLeast(1f),
+                                imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
+                            )
+                        } finally {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
 
                         val (pageW, pageH) = resolvePageDimensions(
                             preset = config.pageSize,
@@ -228,28 +254,37 @@ class PdfGeneratorEngine(
                     }
 
                     var processedCount = 0
-                    for ((sheetIdx, chunk) in chunks.withIndex()) {
+                    val validChunks = chunks.withIndex()
+                    val renderedSheetIndices = mutableListOf<PDPage>()
+                    for ((_, chunk) in validChunks) {
                         currentCoroutineContext().ensureActive()
-                        val page = PDPage(PDRectangle(sheetW, sheetH))
-                        document.addPage(page)
-
-                        PDPageContentStream(document, page).use { cs ->
-                            drawBackgroundIfNeeded(cs, config, sheetW, sheetH)
-
+                        var page: PDPage? = null
+                        var cs: PDPageContentStream? = null
+                        try {
                             for ((slotIdx, item) in chunk.withIndex()) {
                                 currentCoroutineContext().ensureActive()
                                 processedCount++
                                 onProgress(processedCount, totalImages)
 
                                 val pageTier = item.editConfig.compressionTierOverride ?: config.compressionTier
-                                val effectiveMaxEdge = min(
+                                val baseMaxEdge = min(
                                     min(pageTier.maxLongEdgePx, profile.maxExportLongEdgeCapPx),
                                     gridEdgeCap
                                 )
-                                val effectiveQuality = if (item.editConfig.compressionTierOverride != null) {
+                                val effectiveMaxEdge = if (config.reduceSizeFurther) {
+                                    (baseMaxEdge * 0.78f).toInt().coerceAtLeast(560)
+                                } else {
+                                    baseMaxEdge
+                                }
+                                val baseQuality = if (item.editConfig.compressionTierOverride != null) {
                                     pageTier.jpegQuality
                                 } else {
                                     (config.customJpegQuality ?: pageTier.jpegQuality).coerceIn(20, 100)
+                                }
+                                val effectiveQuality = if (config.reduceSizeFurther) {
+                                    (baseQuality - 12).coerceAtLeast(22)
+                                } else {
+                                    baseQuality
                                 }
 
                                 val bitmap = imageEngine.processBitmapForExport(
@@ -259,10 +294,26 @@ class PdfGeneratorEngine(
                                     preferRgb565 = profile.isBudgetTier
                                 ) ?: continue
 
-                                val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
-                                val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
-                                val jpegBytes = imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
-                                bitmap.recycle()
+                                val (imgW, imgH, jpegBytes) = try {
+                                    Triple(
+                                        bitmap.width.toFloat().coerceAtLeast(1f),
+                                        bitmap.height.toFloat().coerceAtLeast(1f),
+                                        imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
+                                    )
+                                } finally {
+                                    if (!bitmap.isRecycled) bitmap.recycle()
+                                }
+
+                                if (page == null) {
+                                    val newPage = PDPage(PDRectangle(sheetW, sheetH))
+                                    document.addPage(newPage)
+                                    renderedSheetIndices.add(newPage)
+                                    val newStream = PDPageContentStream(document, newPage)
+                                    page = newPage
+                                    cs = newStream
+                                    drawBackgroundIfNeeded(newStream, config, sheetW, sheetH)
+                                }
+                                val activeStream = cs ?: continue
 
                                 val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
                                     JPEGFactory.createFromStream(document, input)
@@ -285,7 +336,7 @@ class PdfGeneratorEngine(
                                 val drawY = cellY + (cellH - drawH) / 2f
 
                                 drawImageIntoRect(
-                                    cs = cs,
+                                    cs = activeStream,
                                     pdImage = pdImage,
                                     clipX = cellX,
                                     clipY = cellY,
@@ -299,9 +350,18 @@ class PdfGeneratorEngine(
                                 )
                             }
 
-                            if (config.includePageNumbers) {
-                                drawFooterLabel(cs, "Sheet ${sheetIdx + 1} / $totalSheets", sheetW, margin, config)
+                            val activeStream = cs
+                            if (activeStream != null && config.includePageNumbers) {
+                                drawFooterLabel(
+                                    activeStream,
+                                    "Sheet ${renderedSheetIndices.size} / $totalSheets",
+                                    sheetW,
+                                    margin,
+                                    config
+                                )
                             }
+                        } finally {
+                            cs?.close()
                         }
                     }
                 }

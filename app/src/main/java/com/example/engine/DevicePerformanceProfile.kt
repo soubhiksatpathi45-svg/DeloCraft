@@ -34,10 +34,10 @@ data class DevicePerformanceProfile(
 ) {
     val tierLabel: String
         get() = when {
-            mode == PerformanceMode.LITE -> "Lite (Budget Mode)"
+            mode == PerformanceMode.LITE -> "Lite"
             mode == PerformanceMode.BALANCED -> "Balanced"
-            isBudgetTier -> "Auto • Budget-Optimized"
-            else -> "Auto • High Performance"
+            isBudgetTier -> "Auto (Lite)"
+            else -> "Auto (Standard)"
         }
 
     fun createPdfBoxMemorySetting(tempDir: File? = null): MemoryUsageSetting {
@@ -90,7 +90,9 @@ data class DevicePerformanceProfile(
             }
 
             return if (effectiveBudget) {
-                val thumbCacheKb = (memoryClassMb * 1024 / 10).coerceIn(6 * 1024, 24 * 1024)
+                val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(memoryClassMb * 1024)
+                val targetKb = (heapKb * 0.10f).toInt()
+                val thumbCacheKb = targetKb.coerceIn(6 * 1024, 24 * 1024)
                 DevicePerformanceProfile(
                     mode = mode,
                     isLowRamDevice = isLowRamDevice,
@@ -98,9 +100,9 @@ data class DevicePerformanceProfile(
                     cpuCores = cpuCores,
                     isBudgetTier = true,
                     thumbnailCacheMaxKb = thumbCacheKb,
-                    coilMemoryCachePercent = 0.12,
-                    coilDiskCacheBytes = 32L * 1024L * 1024L,
-                    thumbnailWidthPx = 180,
+                    coilMemoryCachePercent = 0.10,
+                    coilDiskCacheBytes = 28L * 1024L * 1024L,
+                    thumbnailWidthPx = 120,
                     maxReaderPageWidthPx = 1080,
                     maxExportLongEdgeCapPx = 2200,
                     // RGB_565 uses exactly 50% RAM of ARGB_8888 for opaque white PDF pages
@@ -110,11 +112,13 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 8L * 1024L * 1024L,
                     maxParallelWorkers = 1,
                     reducedGlassEffects = true,
-                    splashDurationMs = 620L,
-                    navTransitionDurationMs = 170
+                    splashDurationMs = 680L,
+                    navTransitionDurationMs = 150
                 )
             } else {
-                val thumbCacheKb = (memoryClassMb * 1024 / 6).coerceIn(16 * 1024, 64 * 1024)
+                val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(memoryClassMb * 1024)
+                val targetKb = (heapKb * 0.13f).toInt()
+                val thumbCacheKb = targetKb.coerceIn(16 * 1024, 64 * 1024)
                 DevicePerformanceProfile(
                     mode = mode,
                     isLowRamDevice = isLowRamDevice,
@@ -124,7 +128,7 @@ data class DevicePerformanceProfile(
                     thumbnailCacheMaxKb = thumbCacheKb,
                     coilMemoryCachePercent = 0.20,
                     coilDiskCacheBytes = 64L * 1024L * 1024L,
-                    thumbnailWidthPx = 240,
+                    thumbnailWidthPx = 160,
                     maxReaderPageWidthPx = 1600,
                     maxExportLongEdgeCapPx = Int.MAX_VALUE,
                     thumbnailBitmapConfig = Bitmap.Config.RGB_565,

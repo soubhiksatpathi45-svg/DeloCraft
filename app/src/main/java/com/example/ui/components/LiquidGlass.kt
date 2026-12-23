@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,12 +17,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -49,6 +55,8 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -75,18 +83,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.DeloCrimson
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSapphire
 import com.example.ui.theme.DeloSapphireDark
+import com.example.ui.theme.DeloSapphireInk
 import com.example.ui.theme.DeloSapphireLight
 import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalReducedGlassEffects
@@ -121,9 +133,9 @@ fun LiquidGlassBackdrop(
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFFF3F6FD),
-                    Color(0xFFFFFFFF),
-                    Color(0xFFEDF2FA)
+                    Color(0xFFEEF3F9),
+                    Color(0xFFE7EDF6),
+                    Color(0xFFE2E9F4)
                 )
             )
         }
@@ -131,49 +143,42 @@ fun LiquidGlassBackdrop(
     val drawOrbsModifier = if (reducedEffects) {
         Modifier
     } else {
-        Modifier.drawBehind {
+        Modifier.drawWithCache {
             val topLeftCenter = Offset(size.width * 0.15f, size.height * 0.08f)
-            val topLeftRadius = size.width * 0.72f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        DeloSapphire.copy(alpha = if (isDark) 0.13f else 0.08f),
-                        Color.Transparent
-                    ),
-                    center = topLeftCenter,
-                    radius = topLeftRadius
+            val topLeftRadius = (size.width * 0.72f).coerceAtLeast(1f)
+            val topLeftBrush = Brush.radialGradient(
+                colors = listOf(
+                    DeloSapphire.copy(alpha = if (isDark) 0.13f else 0.055f),
+                    Color.Transparent
                 ),
-                radius = topLeftRadius,
-                center = topLeftCenter
+                center = topLeftCenter,
+                radius = topLeftRadius
             )
             val topRightCenter = Offset(size.width * 0.88f, size.height * 0.22f)
-            val topRightRadius = size.width * 0.55f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        DeloCrimson.copy(alpha = if (isDark) 0.07f else 0.05f),
-                        Color.Transparent
-                    ),
-                    center = topRightCenter,
-                    radius = topRightRadius
+            val topRightRadius = (size.width * 0.55f).coerceAtLeast(1f)
+            val topRightBrush = Brush.radialGradient(
+                colors = listOf(
+                    DeloCrimson.copy(alpha = if (isDark) 0.07f else 0.025f),
+                    Color.Transparent
                 ),
-                radius = topRightRadius,
-                center = topRightCenter
+                center = topRightCenter,
+                radius = topRightRadius
             )
             val bottomCenter = Offset(size.width * 0.5f, size.height * 0.86f)
-            val bottomRadius = size.width * 0.65f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ToolBadgeViolet.copy(alpha = if (isDark) 0.08f else 0.05f),
-                        Color.Transparent
-                    ),
-                    center = bottomCenter,
-                    radius = bottomRadius
+            val bottomRadius = (size.width * 0.65f).coerceAtLeast(1f)
+            val bottomBrush = Brush.radialGradient(
+                colors = listOf(
+                    ToolBadgeViolet.copy(alpha = if (isDark) 0.08f else 0.03f),
+                    Color.Transparent
                 ),
-                radius = bottomRadius,
-                center = bottomCenter
+                center = bottomCenter,
+                radius = bottomRadius
             )
+            onDrawBehind {
+                drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
+                drawCircle(brush = topRightBrush, radius = topRightRadius, center = topRightCenter)
+                drawCircle(brush = bottomBrush, radius = bottomRadius, center = bottomCenter)
+            }
         }
     }
     Box(
@@ -193,6 +198,7 @@ fun LiquidGlassBackdrop(
  * High-legibility translucent Liquid Glass card with multi-stop glass fill, specular rim border,
  * explicit onSurface content color, mouse hover feedback, and TV/keyboard focus ring.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
@@ -200,128 +206,189 @@ fun LiquidGlassCard(
     accentBorderColor: Color? = null,
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val isDark = LocalDeloDarkTheme.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val hovered by interactionSource.collectIsHoveredAsState()
+    val reducedEffects = LocalReducedGlassEffects.current
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
+    val pressed = if (interactionSource != null) interactionSource.collectIsPressedAsState().value else false
+    val hovered = if (interactionSource != null) interactionSource.collectIsHoveredAsState().value else false
     var focused by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed && onClick != null -> 0.96f
-            (focused || hovered) && onClick != null -> 1.018f
-            else -> 1f
-        },
-        animationSpec = DeloMotion.liquidSpring(),
-        label = "glass_press"
-    )
+    val scaleState = if (isInteractive) {
+        animateFloatAsState(
+            targetValue = when {
+                pressed -> 0.97f
+                focused || hovered -> 1.015f
+                else -> 1f
+            },
+            animationSpec = DeloMotion.pressSpring(),
+            label = "glass_press"
+        )
+    } else null
 
-    val fillBrush = remember(isDark, selected, hovered, focused, accentBorderColor) {
-        if (isDark) {
+    val backgroundModifier = if (reducedEffects) {
+        val solidFill = remember(isDark, selected, hovered, focused, accentBorderColor) {
+            if (isDark) {
+                when {
+                    selected -> Color(0xFF212B42)
+                    hovered || focused -> Color(0xFF232B3E)
+                    else -> Color(0xFF191F2E)
+                }
+            } else {
+                when {
+                    selected -> Color(0xFFECF2FF)
+                    hovered || focused -> Color(0xFFF8FAFE)
+                    else -> Color.White
+                }
+            }
+        }
+        val solidBorder = remember(isDark, selected, focused, hovered, accentBorderColor) {
             when {
-                selected -> Brush.linearGradient(
+                focused -> if (isDark) DeloSapphireLight else DeloSapphireInk
+                selected && accentBorderColor != null -> accentBorderColor.copy(alpha = 0.78f)
+                hovered -> (if (isDark) DeloSapphireLight else DeloSapphireInk).copy(alpha = 0.55f)
+                isDark -> Color.White.copy(alpha = 0.14f)
+                else -> Color(0xFFCBD5E1)
+            }
+        }
+        val bw = when {
+            focused -> 2.dp
+            selected || hovered -> 1.5.dp
+            else -> 1.dp
+        }
+        Modifier
+            .background(solidFill, shape)
+            .border(width = bw, color = solidBorder, shape = shape)
+    } else {
+        val fillBrush = remember(isDark, selected, hovered, focused, accentBorderColor) {
+            if (isDark) {
+                when {
+                    selected -> Brush.linearGradient(
+                        listOf(
+                            (accentBorderColor ?: DeloSapphire).copy(alpha = 0.28f),
+                            Color(0xFF161D2E).copy(alpha = 0.94f)
+                        )
+                    )
+                    hovered || focused -> Brush.linearGradient(
+                        listOf(
+                            Color(0xFF283148).copy(alpha = 0.94f),
+                            Color(0xFF182032).copy(alpha = 0.92f)
+                        )
+                    )
+                    else -> Brush.linearGradient(
+                        listOf(
+                            Color(0xFF202739).copy(alpha = 0.90f),
+                            Color(0xFF141926).copy(alpha = 0.86f)
+                        )
+                    )
+                }
+            } else {
+                when {
+                    selected -> Brush.linearGradient(
+                        listOf(
+                            (accentBorderColor ?: DeloSapphireInk).copy(alpha = 0.09f),
+                            Color.White
+                        )
+                    )
+                    hovered || focused -> Brush.linearGradient(
+                        listOf(
+                            Color.White,
+                            Color(0xFFF0F5FD)
+                        )
+                    )
+                    else -> Brush.linearGradient(
+                        listOf(
+                            Color.White,
+                            Color(0xFFFAFBFD)
+                        )
+                    )
+                }
+            }
+        }
+        val borderBrush = remember(isDark, selected, focused, hovered, accentBorderColor) {
+            when {
+                focused -> Brush.linearGradient(
+                    if (isDark) listOf(DeloSapphireLight, DeloSapphire)
+                    else listOf(DeloSapphireInk, DeloSapphireDark)
+                )
+                selected && accentBorderColor != null -> Brush.linearGradient(
                     listOf(
-                        (accentBorderColor ?: DeloSapphire).copy(alpha = 0.28f),
-                        Color(0xFF161D2E).copy(alpha = 0.94f)
+                        accentBorderColor.copy(alpha = 0.90f),
+                        accentBorderColor.copy(alpha = 0.50f)
                     )
                 )
-                hovered || focused -> Brush.linearGradient(
+                hovered -> Brush.linearGradient(
+                    if (isDark) {
+                        listOf(DeloSapphireLight.copy(alpha = 0.72f), DeloSapphire.copy(alpha = 0.36f))
+                    } else {
+                        listOf(DeloSapphireInk.copy(alpha = 0.60f), DeloSapphireInk.copy(alpha = 0.30f))
+                    }
+                )
+                isDark -> Brush.linearGradient(
                     listOf(
-                        Color(0xFF283148).copy(alpha = 0.94f),
-                        Color(0xFF182032).copy(alpha = 0.92f)
+                        Color.White.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.09f),
+                        Color.White.copy(alpha = 0.04f)
                     )
                 )
                 else -> Brush.linearGradient(
                     listOf(
-                        Color(0xFF202739).copy(alpha = 0.90f),
-                        Color(0xFF141926).copy(alpha = 0.86f)
-                    )
-                )
-            }
-        } else {
-            when {
-                selected -> Brush.linearGradient(
-                    listOf(
-                        (accentBorderColor ?: DeloSapphire).copy(alpha = 0.14f),
-                        Color.White.copy(alpha = 0.96f)
-                    )
-                )
-                hovered || focused -> Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.98f),
-                        Color(0xFFEAF1FD).copy(alpha = 0.94f)
-                    )
-                )
-                else -> Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.95f),
-                        Color(0xFFF3F6FD).copy(alpha = 0.90f)
+                        Color(0xFFD7E0ED),
+                        Color(0xFFCBD6E6)
                     )
                 )
             }
         }
-    }
-
-    val borderBrush = remember(isDark, selected, focused, hovered, accentBorderColor) {
-        when {
-            focused -> Brush.linearGradient(
-                listOf(DeloSapphireLight, DeloSapphire)
-            )
-            selected && accentBorderColor != null -> Brush.linearGradient(
-                listOf(
-                    accentBorderColor.copy(alpha = 0.90f),
-                    accentBorderColor.copy(alpha = 0.45f)
-                )
-            )
-            hovered -> Brush.linearGradient(
-                listOf(
-                    DeloSapphireLight.copy(alpha = 0.72f),
-                    DeloSapphire.copy(alpha = 0.36f)
-                )
-            )
-            isDark -> Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.24f),
-                    Color.White.copy(alpha = 0.09f),
-                    Color.White.copy(alpha = 0.04f)
-                )
-            )
-            else -> Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.98f),
-                    Color(0xFFC1CEE4).copy(alpha = 0.72f)
-                )
-            )
+        val borderWidth = when {
+            focused -> 2.dp
+            selected || hovered -> 1.5.dp
+            else -> 1.dp
         }
+        Modifier
+            .background(fillBrush, shape)
+            .border(width = borderWidth, brush = borderBrush, shape = shape)
     }
 
-    val borderWidth = when {
-        focused -> 2.5.dp
-        selected || hovered -> 1.5.dp
-        else -> 1.dp
-    }
+    val cardShadowModifier = if (!isDark && !reducedEffects) {
+        Modifier.shadow(
+            elevation = if (selected || hovered || focused) 6.dp else 3.dp,
+            shape = shape,
+            ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
+            spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+        )
+    } else Modifier
 
-    val interactiveModifier = if (onClick != null) {
+    val interactiveModifier = if (isInteractive && interactionSource != null) {
         Modifier
             .onFocusChanged { focused = it.isFocused }
             .focusable(interactionSource = interactionSource)
             .hoverable(interactionSource = interactionSource)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 role = Role.Button,
-                onClick = onClick
+                onClick = { onClick?.invoke() },
+                onLongClick = onLongClick
             )
+    } else Modifier
+
+    val scaleModifier = if (scaleState != null) {
+        Modifier.graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+        }
     } else Modifier
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .then(scaleModifier)
+            .then(cardShadowModifier)
             .clip(shape)
-            .background(fillBrush, shape)
-            .border(width = borderWidth, brush = borderBrush, shape = shape)
+            .then(backgroundModifier)
             .then(interactiveModifier)
     ) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -335,73 +402,113 @@ fun LiquidGlassCard(
  */
 @Composable
 fun LiquidGlassCircleWell(
-    size: Dp = 56.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val isDark = LocalDeloDarkTheme.current
+    val reducedEffects = LocalReducedGlassEffects.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = when {
             pressed -> 0.93f
-            focused || hovered -> 1.06f
+            focused || hovered -> 1.05f
             else -> 1f
         },
-        animationSpec = DeloMotion.liquidSpring(),
+        animationSpec = DeloMotion.pressSpring(),
         label = "circle_glass_press"
     )
 
-    val fillBrush = remember(isDark, hovered, focused) {
-        if (isDark) {
-            Brush.linearGradient(
-                listOf(
-                    Color(if (hovered || focused) 0xFF313B55 else 0xFF282F42).copy(alpha = 0.92f),
-                    Color(0xFF1A202E).copy(alpha = 0.88f)
-                )
-            )
+    val circleSurfaceModifier = if (reducedEffects) {
+        val fill = if (isDark) {
+            if (hovered || focused) Color(0xFF283148) else Color(0xFF1D2434)
         } else {
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.98f),
-                    Color(if (hovered || focused) 0xFFDCE7FA else 0xFFE9EFFA).copy(alpha = 0.92f)
-                )
-            )
+            if (hovered || focused) Color(0xFFEAF1FD) else Color.White
         }
+        val rim = when {
+            focused -> if (isDark) DeloSapphireLight else DeloSapphireInk
+            hovered -> (if (isDark) DeloSapphireLight else DeloSapphireInk).copy(alpha = 0.6f)
+            isDark -> Color.White.copy(alpha = 0.16f)
+            else -> Color(0xFFCBD5E1)
+        }
+        Modifier
+            .background(fill, CircleShape)
+            .border(if (focused) 2.dp else 1.dp, rim, CircleShape)
+    } else {
+        val fillBrush = remember(isDark, hovered, focused) {
+            if (isDark) {
+                Brush.linearGradient(
+                    listOf(
+                        Color(if (hovered || focused) 0xFF313B55 else 0xFF282F42).copy(alpha = 0.92f),
+                        Color(0xFF1A202E).copy(alpha = 0.88f)
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    listOf(
+                        Color.White,
+                        Color(if (hovered || focused) 0xFFE6EEFA else 0xFFF4F7FB)
+                    )
+                )
+            }
+        }
+        val rimBrush = remember(isDark, focused, hovered) {
+            when {
+                focused -> Brush.linearGradient(
+                    if (isDark) listOf(DeloSapphireLight, DeloSapphire)
+                    else listOf(DeloSapphireInk, DeloSapphireDark)
+                )
+                hovered -> Brush.linearGradient(
+                    if (isDark) {
+                        listOf(DeloSapphireLight.copy(alpha = 0.75f), DeloSapphire.copy(alpha = 0.4f))
+                    } else {
+                        listOf(DeloSapphireInk.copy(alpha = 0.65f), DeloSapphireInk.copy(alpha = 0.35f))
+                    }
+                )
+                isDark -> Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                )
+                else -> Brush.linearGradient(
+                    listOf(
+                        Color(0xFFD5DFED),
+                        Color(0xFFC3CEE0)
+                    )
+                )
+            }
+        }
+        Modifier
+            .background(fillBrush, CircleShape)
+            .border(if (focused) 2.dp else 1.dp, rimBrush, CircleShape)
     }
 
-    val rimBrush = remember(isDark, focused, hovered) {
-        when {
-            focused -> Brush.linearGradient(listOf(DeloSapphireLight, DeloSapphire))
-            hovered -> Brush.linearGradient(
-                listOf(DeloSapphireLight.copy(alpha = 0.75f), DeloSapphire.copy(alpha = 0.4f))
-            )
-            isDark -> Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.08f)
-                )
-            )
-            else -> Brush.linearGradient(
-                listOf(
-                    Color.White,
-                    Color(0xFFC1CEE4).copy(alpha = 0.8f)
-                )
-            )
-        }
-    }
+    val circleShadowModifier = if (!isDark && !reducedEffects) {
+        Modifier.shadow(
+            elevation = if (hovered || focused) 6.dp else 3.dp,
+            shape = CircleShape,
+            ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
+            spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+        )
+    } else Modifier
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .size(size)
+            .then(circleShadowModifier)
             .clip(CircleShape)
-            .background(fillBrush, CircleShape)
-            .border(if (focused) 2.5.dp else 1.dp, rimBrush, CircleShape)
+            .then(circleSurfaceModifier)
             .onFocusChanged { focused = it.isFocused }
             .focusable(interactionSource = interactionSource)
             .hoverable(interactionSource = interactionSource)
@@ -443,13 +550,13 @@ fun LiquidGlassBottomBar(
         } else {
             Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.95f),
-                    Color(0xFFF3F6FC).copy(alpha = 0.98f)
+                    Color.White.copy(alpha = 0.96f),
+                    Color(0xFFF6F8FC).copy(alpha = 0.99f)
                 )
             )
         }
     }
-    val topRim = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFC5D0E4).copy(alpha = 0.78f)
+    val topRim = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFCBD5E1)
     val orbInteraction = remember { MutableInteractionSource() }
     val orbHovered by orbInteraction.collectIsHoveredAsState()
     var orbFocused by remember { mutableStateOf(false) }
@@ -575,13 +682,13 @@ fun LiquidGlassNavigationRail(
         } else {
             Brush.horizontalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.96f),
-                    Color(0xFFF1F5FC).copy(alpha = 0.94f)
+                    Color.White.copy(alpha = 0.98f),
+                    Color(0xFFF5F8FC).copy(alpha = 0.96f)
                 )
             )
         }
     }
-    val rightRim = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFC5D0E4).copy(alpha = 0.72f)
+    val rightRim = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFCBD5E1)
     val orbInteraction = remember { MutableInteractionSource() }
     var orbFocused by remember { mutableStateOf(false) }
 
@@ -699,10 +806,10 @@ private fun RailNavItem(
     val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
 
-    val activeColor = if (isDark) DeloSapphireLight else DeloSapphire
+    val activeColor = if (isDark) DeloSapphireLight else DeloSapphireInk
     val tint = if (selected || focused) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
     val bg = when {
-        selected -> activeColor.copy(alpha = if (isDark) 0.22f else 0.14f)
+        selected -> activeColor.copy(alpha = if (isDark) 0.22f else 0.11f)
         focused || hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
@@ -762,7 +869,7 @@ private fun BottomNavTabItem(
     val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
 
-    val activeColor = if (isDark) DeloSapphireLight else DeloSapphire
+    val activeColor = if (isDark) DeloSapphireLight else DeloSapphireInk
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
     val tint = if (selected || focused) activeColor else inactiveColor
 
@@ -932,36 +1039,42 @@ private fun DocTypePageBadge(
         modifier = Modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width * 0.80f
-            val h = this.size.height * 0.92f
-            val left = (this.size.width - w) / 2f
-            val top = (this.size.height - h) / 2f
-            val fold = w * 0.28f
-            val corner = 4.dp.toPx()
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = this.size.width * 0.80f
+                    val h = this.size.height * 0.92f
+                    val left = (this.size.width - w) / 2f
+                    val top = (this.size.height - h) / 2f
+                    val fold = w * 0.28f
+                    val corner = 4.dp.toPx()
 
-            val bodyPath = Path().apply {
-                moveTo(left + corner, top)
-                lineTo(left + w - fold, top)
-                lineTo(left + w, top + fold)
-                lineTo(left + w, top + h - corner)
-                quadraticTo(left + w, top + h, left + w - corner, top + h)
-                lineTo(left + corner, top + h)
-                quadraticTo(left, top + h, left, top + h - corner)
-                lineTo(left, top + corner)
-                quadraticTo(left, top, left + corner, top)
-                close()
-            }
-            drawPath(bodyPath, color = badgeColor)
-
-            val foldPath = Path().apply {
-                moveTo(left + w - fold, top)
-                lineTo(left + w - fold, top + fold)
-                lineTo(left + w, top + fold)
-                close()
-            }
-            drawPath(foldPath, color = Color.White.copy(alpha = 0.34f))
-        }
+                    val bodyPath = Path().apply {
+                        moveTo(left + corner, top)
+                        lineTo(left + w - fold, top)
+                        lineTo(left + w, top + fold)
+                        lineTo(left + w, top + h - corner)
+                        quadraticTo(left + w, top + h, left + w - corner, top + h)
+                        lineTo(left + corner, top + h)
+                        quadraticTo(left, top + h, left, top + h - corner)
+                        lineTo(left, top + corner)
+                        quadraticTo(left, top, left + corner, top)
+                        close()
+                    }
+                    val foldPath = Path().apply {
+                        moveTo(left + w - fold, top)
+                        lineTo(left + w - fold, top + fold)
+                        lineTo(left + w, top + fold)
+                        close()
+                    }
+                    val foldColor = Color.White.copy(alpha = 0.34f)
+                    onDrawBehind {
+                        drawPath(bodyPath, color = badgeColor)
+                        drawPath(foldPath, color = foldColor)
+                    }
+                }
+        )
 
         val fontSize = when {
             largeGlyph -> (size.value * 0.44f).sp
@@ -1069,4 +1182,86 @@ private fun PagesPerSheetBadgeIcon(size: Dp) {
             }
         }
     }
+}
+
+/**
+ * Crisp, theme-matched dropdown menu with rounded glass surface, hairline border,
+ * elevation, and bounded height so long menus scroll cleanly without clipping.
+ */
+@Composable
+fun DeloDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    offset: DpOffset = DpOffset(0.dp, 6.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val isDark = LocalDeloDarkTheme.current
+    val containerColor = if (isDark) Color(0xFF1A2130) else Color.White
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFCBD5E1)
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        offset = offset,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = containerColor,
+        tonalElevation = 0.dp,
+        shadowElevation = if (isDark) 12.dp else 8.dp,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.heightIn(max = 360.dp),
+        content = content
+    )
+}
+
+@Composable
+fun DeloDropdownMenuItem(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    leadingIcon: ImageVector? = null
+) {
+    val isDark = LocalDeloDarkTheme.current
+    val accent = if (isDark) DeloSapphireLight else DeloSapphireInk
+    val textColor = if (selected) accent else MaterialTheme.colorScheme.onSurface
+    val rowBg = if (selected) accent.copy(alpha = if (isDark) 0.14f else 0.10f) else Color.Transparent
+
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = leadingIcon?.let { icon ->
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Selected",
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else null,
+        onClick = onClick,
+        modifier = modifier
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(rowBg)
+    )
 }

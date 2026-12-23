@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,9 +9,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,18 +35,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BorderOuter
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,7 +62,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -76,6 +88,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -101,13 +114,40 @@ import com.example.domain.model.ScalingOption
 import com.example.domain.model.SheetOrderOption
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.DeloSapphire
+import com.example.ui.theme.DeloSapphireInk
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val MM_TO_PT = 72f / 25.4f
+
+private enum class ConvertSheetView {
+    MAIN,
+    COMPRESSION
+}
+
+private fun compressionDisplayTitle(tier: CompressionTier): String = when (tier) {
+    CompressionTier.LOW -> "Max Compression"
+    CompressionTier.MEDIUM -> "Medium Compression"
+    CompressionTier.HIGH -> "Regular Compression"
+    CompressionTier.ORIGINAL -> "Low Compression"
+}
+
+private fun compressionDisplaySubtitle(tier: CompressionTier): String = when (tier) {
+    CompressionTier.LOW -> "Small size, low quality"
+    CompressionTier.MEDIUM -> "Medium size, medium quality"
+    CompressionTier.HIGH -> "Large size, high quality"
+    CompressionTier.ORIGINAL -> "Max size, original quality"
+}
+
+private val compressionDisplayOrder = listOf(
+    CompressionTier.LOW,
+    CompressionTier.MEDIUM,
+    CompressionTier.HIGH,
+    CompressionTier.ORIGINAL
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +168,7 @@ fun ConvertSettingsSheet(
     var jpegQuality by remember {
         mutableIntStateOf(savedDraftConfig?.customJpegQuality ?: compressionTier.jpegQuality)
     }
+    var reduceSizeFurther by remember { mutableStateOf(savedDraftConfig?.reduceSizeFurther ?: false) }
     var pageSize by remember { mutableStateOf(savedDraftConfig?.pageSize ?: PageSizePreset.FIT_TO_IMAGE) }
     var customWidthInput by remember { mutableStateOf((savedDraftConfig?.customWidthMm ?: 210f).roundToInt().toString()) }
     var customHeightInput by remember { mutableStateOf((savedDraftConfig?.customHeightMm ?: 297f).roundToInt().toString()) }
@@ -151,6 +192,11 @@ fun ConvertSettingsSheet(
     var confirmPassword by remember { mutableStateOf(savedDraftConfig?.password ?: "") }
     var passwordVisible by remember { mutableStateOf(false) }
 
+    var activeView by remember { mutableStateOf(ConvertSheetView.MAIN) }
+    var showPreviewAndAdvanced by remember { mutableStateOf(false) }
+    var showPageSizeDialog by remember { mutableStateOf(false) }
+    var showOrientationDialog by remember { mutableStateOf(false) }
+
     val effectiveCols = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomCols.coerceIn(1, 6) else pagesPerSheet.cols
     val effectiveRows = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomRows.coerceIn(1, 6) else pagesPerSheet.rows
     val perSheetCount = (effectiveCols * effectiveRows).coerceAtLeast(1)
@@ -165,11 +211,11 @@ fun ConvertSettingsSheet(
             margin = prefs.defaultMargin
             marginMm = prefs.defaultMargin.marginPt / MM_TO_PT
         }
-        workspaceViewModel.refreshSizeEstimate(compressionTier, jpegQuality)
+        workspaceViewModel.refreshSizeEstimate(compressionTier, jpegQuality, reduceSizeFurther)
     }
 
-    LaunchedEffect(compressionTier, jpegQuality, images.size) {
-        workspaceViewModel.refreshSizeEstimate(compressionTier, jpegQuality)
+    LaunchedEffect(compressionTier, jpegQuality, reduceSizeFurther, images.size) {
+        workspaceViewModel.refreshSizeEstimate(compressionTier, jpegQuality, reduceSizeFurther)
     }
 
     fun buildConfig(): ConversionConfig {
@@ -177,11 +223,12 @@ fun ConvertSettingsSheet(
         val customH = customHeightInput.toFloatOrNull()?.coerceIn(30f, 1000f) ?: 297f
         val customQ = if (jpegQuality == compressionTier.jpegQuality) null else jpegQuality
         val presetMm = margin.marginPt / MM_TO_PT
-        val customMargin = if (kotlin.math.abs(marginMm - presetMm) < 0.25f) null else marginMm
+        val customMargin = if (abs(marginMm - presetMm) < 0.25f) null else marginMm
         return ConversionConfig(
-            fileName = fileName,
+            fileName = fileName.trim().ifEmpty { container.storageHelper.defaultPdfFileName() },
             compressionTier = compressionTier,
             customJpegQuality = customQ,
+            reduceSizeFurther = reduceSizeFurther,
             pageSize = pageSize,
             customWidthMm = customW,
             customHeightMm = customH,
@@ -211,564 +258,849 @@ fun ConvertSettingsSheet(
                 onDismiss()
             }
         },
-        sheetState = sheetState
+        sheetState = sheetState,
+        dragHandle = null
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            AnimatedContent(
+                targetState = activeView,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = DeloMotion.AppleEase))
+                        .togetherWith(fadeOut(tween(140, easing = DeloMotion.AppleEase)))
+                },
+                label = "convert_sheet_view",
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "PDF Export Customization",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (perSheetCount > 1) {
-                                "${images.size} image${if (images.size == 1) "" else "s"} → $expectedOutputSheets sheet${if (expectedOutputSheets == 1) "" else "s"} ($perSheetCount/sheet)"
-                            } else {
-                                "${images.size} page${if (images.size == 1) "" else "s"} ready to craft offline"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = if (estimatedSize > 0) "~${StorageHelper.formatFileSize(estimatedSize)}" else "Calculating…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Live Page Layout Preview + Active Summary
-                PageLayoutPreviewCard(
-                    pageSize = pageSize,
-                    customWidthMm = customWidthInput.toFloatOrNull() ?: 210f,
-                    customHeightMm = customHeightInput.toFloatOrNull() ?: 297f,
-                    orientation = orientation,
-                    marginMm = marginMm,
-                    scaling = scaling,
-                    pageBackground = pageBackground,
-                    addThinBorder = addThinBorder,
-                    includePageNumbers = includePageNumbers,
-                    jpegQuality = jpegQuality,
-                    cols = effectiveCols,
-                    rows = effectiveRows,
-                    sheetOrder = sheetOrder,
-                    cellGapMm = cellGapMm,
-                    totalImages = images.size.coerceAtLeast(1),
-                    totalSheets = expectedOutputSheets
-                )
-
-                OutlinedTextField(
-                    value = fileName,
-                    onValueChange = { fileName = it },
-                    label = { Text("PDF File Name") },
-                    suffix = { Text(".pdf") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("convert_filename_input")
-                )
-
-                // 1. Compression Quality & Fine JPEG Quality Slider
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            ) { view ->
+                when (view) {
+                    ConvertSheetView.MAIN -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Compression Quality",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "$jpegQuality% JPEG",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CompressionTier.entries.forEach { tier ->
-                                FilterChip(
-                                    selected = compressionTier == tier,
-                                    onClick = {
-                                        compressionTier = tier
-                                        jpegQuality = tier.jpegQuality
-                                    },
-                                    label = { Text(tier.label) },
-                                    modifier = Modifier.testTag("convert_compression_${tier.name.lowercase()}")
-                                )
-                            }
-                        }
-                        Slider(
-                            value = jpegQuality.toFloat(),
-                            onValueChange = { jpegQuality = it.roundToInt().coerceIn(20, 100) },
-                            valueRange = 20f..100f,
-                            modifier = Modifier.testTag("convert_quality_slider")
-                        )
-                        Text(
-                            text = "${compressionTier.description} • Custom quality: $jpegQuality%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // 2. Page Size & Orientation
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Page Size",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PageSizePreset.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = pageSize == preset,
-                                    onClick = { pageSize = preset },
-                                    label = { Text(preset.label) },
-                                    modifier = Modifier.testTag("convert_pagesize_${preset.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = pageSize == PageSizePreset.CUSTOM,
-                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
-                        ) {
+                            // Header: Convert to PDF + Close X
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedTextField(
-                                    value = customWidthInput,
-                                    onValueChange = { v -> customWidthInput = v.filter { it.isDigit() || it == '.' } },
-                                    label = { Text("Width (mm)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("convert_custom_width")
-                                )
-                                OutlinedTextField(
-                                    value = customHeightInput,
-                                    onValueChange = { v -> customHeightInput = v.filter { it.isDigit() || it == '.' } },
-                                    label = { Text("Height (mm)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("convert_custom_height")
-                                )
-                            }
-                        }
-
-                        HorizontalDivider()
-
-                        Text(
-                            text = "Orientation & Scaling",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PageOrientationOption.entries.forEach { opt ->
-                                FilterChip(
-                                    selected = orientation == opt,
-                                    onClick = { orientation = opt },
-                                    label = { Text(opt.label) },
-                                    modifier = Modifier.testTag("convert_orient_${opt.name.lowercase()}")
-                                )
-                            }
-                            ScalingOption.entries.forEach { sc ->
-                                FilterChip(
-                                    selected = scaling == sc,
-                                    onClick = { scaling = sc },
-                                    label = { Text(sc.label) },
-                                    modifier = Modifier.testTag("convert_scale_${sc.name.lowercase()}")
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 2b. Multiple Pages Per Sheet (N-Up)
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.GridView,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
                                 Text(
-                                    text = "Pages Per Sheet",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = "Convert to PDF",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                            }
-                            Text(
-                                text = if (perSheetCount == 1) "1 page/sheet" else "${effectiveCols}×${effectiveRows} ($perSheetCount/sheet)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PagesPerSheetPreset.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = pagesPerSheet == preset,
+                                IconButton(
                                     onClick = {
-                                        pagesPerSheet = preset
-                                        if (preset != PagesPerSheetPreset.CUSTOM) {
-                                            sheetCustomCols = preset.cols
-                                            sheetCustomRows = preset.rows
-                                        }
-                                    },
-                                    label = { Text(preset.label) },
-                                    modifier = Modifier.testTag("convert_nup_${preset.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = pagesPerSheet == PagesPerSheetPreset.CUSTOM,
-                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                SheetCountStepper(
-                                    label = "Columns",
-                                    value = sheetCustomCols,
-                                    onDecrement = { if (sheetCustomCols > 1) sheetCustomCols-- },
-                                    onIncrement = { if (sheetCustomCols < 6) sheetCustomCols++ },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SheetCountStepper(
-                                    label = "Rows",
-                                    value = sheetCustomRows,
-                                    onDecrement = { if (sheetCustomRows > 1) sheetCustomRows-- },
-                                    onIncrement = { if (sheetCustomRows < 6) sheetCustomRows++ },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = perSheetCount > 1,
-                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                HorizontalDivider()
-                                Text(
-                                    text = "Reading Order",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        workspaceViewModel.updateDraftConfig(buildConfig())
+                                        onDismiss()
+                                    }
                                 ) {
-                                    SheetOrderOption.entries.forEach { ord ->
-                                        FilterChip(
-                                            selected = sheetOrder == ord,
-                                            onClick = { sheetOrder = ord },
-                                            label = { Text(ord.label) },
-                                            modifier = Modifier.testTag("convert_nup_order_${ord.name.lowercase()}")
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Close convert sheet"
+                                    )
+                                }
+                            }
+
+                            // Filename input with pencil + clear button
+                            OutlinedTextField(
+                                value = fileName,
+                                onValueChange = { fileName = it },
+                                label = { Text("File Name") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (fileName.isNotEmpty()) {
+                                        IconButton(onClick = { fileName = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Clear file name",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                suffix = { Text(".pdf") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("convert_filename_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            // Clean settings rows
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    // Password row (checkbox)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { protectWithPassword = !protectWithPassword }
+                                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Password",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (protectWithPassword) {
+                                                Text(
+                                                    text = "AES-128 encrypted",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Checkbox(
+                                            checked = protectWithPassword,
+                                            onCheckedChange = { protectWithPassword = it }
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = protectWithPassword,
+                                        enter = expandVertically(tween(200, easing = DeloMotion.AppleEase)) + fadeIn(tween(180)),
+                                        exit = shrinkVertically(tween(160, easing = DeloMotion.AppleEase)) + fadeOut(tween(140))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = password,
+                                                onValueChange = { password = it },
+                                                label = { Text("Enter password") },
+                                                singleLine = true,
+                                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                trailingIcon = {
+                                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                                        Icon(
+                                                            if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                            contentDescription = "Toggle password visibility"
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            OutlinedTextField(
+                                                value = confirmPassword,
+                                                onValueChange = { confirmPassword = it },
+                                                label = { Text("Confirm password") },
+                                                singleLine = true,
+                                                isError = passwordMismatch,
+                                                supportingText = if (passwordMismatch) {
+                                                    { Text("Passwords do not match") }
+                                                } else null,
+                                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+
+                                    // White Margins row (checkbox)
+                                    val whiteMarginsEnabled = marginMm > 1f
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (whiteMarginsEnabled) {
+                                                    margin = PageMarginOption.NONE
+                                                    marginMm = 0f
+                                                } else {
+                                                    margin = PageMarginOption.NORMAL
+                                                    marginMm = 16f
+                                                }
+                                            }
+                                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.BorderOuter,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Text(
+                                            text = "White Margins",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Checkbox(
+                                            checked = whiteMarginsEnabled,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    margin = PageMarginOption.NORMAL
+                                                    marginMm = 16f
+                                                } else {
+                                                    margin = PageMarginOption.NONE
+                                                    marginMm = 0f
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+
+                                    // Compression Settings chevron row
+                                    val compressionSubtitle = buildString {
+                                        append(compressionDisplayTitle(compressionTier))
+                                        if (reduceSizeFurther) append(" • Further reduced")
+                                        if (estimatedSize > 0) append(" (~${StorageHelper.formatFileSize(estimatedSize)})")
+                                    }
+                                    ConvertSheetChevronRow(
+                                        icon = Icons.Filled.Compress,
+                                        title = "Compression Settings",
+                                        subtitle = compressionSubtitle,
+                                        onClick = { activeView = ConvertSheetView.COMPRESSION },
+                                        testTag = "convert_row_compression"
+                                    )
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+
+                                    // PDF Page Size chevron row
+                                    ConvertSheetChevronRow(
+                                        icon = Icons.Filled.Description,
+                                        title = "PDF Page Size",
+                                        subtitle = pageSize.label,
+                                        onClick = { showPageSizeDialog = true },
+                                        testTag = "convert_row_pagesize"
+                                    )
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+
+                                    // Orientation chevron row
+                                    ConvertSheetChevronRow(
+                                        icon = Icons.Filled.ScreenRotation,
+                                        title = "Orientation",
+                                        subtitle = orientation.label,
+                                        onClick = { showOrientationDialog = true },
+                                        testTag = "convert_row_orientation"
+                                    )
+                                }
+                            }
+
+                            // Expandable Live Preview & Advanced Layout Options
+                            AnimatedVisibility(
+                                visible = showPreviewAndAdvanced,
+                                enter = expandVertically(tween(240, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    PageLayoutPreviewCard(
+                                        pageSize = pageSize,
+                                        customWidthMm = customWidthInput.toFloatOrNull() ?: 210f,
+                                        customHeightMm = customHeightInput.toFloatOrNull() ?: 297f,
+                                        orientation = orientation,
+                                        marginMm = marginMm,
+                                        scaling = scaling,
+                                        pageBackground = pageBackground,
+                                        addThinBorder = addThinBorder,
+                                        includePageNumbers = includePageNumbers,
+                                        jpegQuality = jpegQuality,
+                                        cols = effectiveCols,
+                                        rows = effectiveRows,
+                                        sheetOrder = sheetOrder,
+                                        cellGapMm = cellGapMm,
+                                        totalImages = images.size.coerceAtLeast(1),
+                                        totalSheets = expectedOutputSheets
+                                    )
+
+                                    // Custom page size inputs if CUSTOM preset chosen
+                                    if (pageSize == PageSizePreset.CUSTOM) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = customWidthInput,
+                                                onValueChange = { v -> customWidthInput = v.filter { it.isDigit() || it == '.' } },
+                                                label = { Text("Width (mm)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("convert_custom_width")
+                                            )
+                                            OutlinedTextField(
+                                                value = customHeightInput,
+                                                onValueChange = { v -> customHeightInput = v.filter { it.isDigit() || it == '.' } },
+                                                label = { Text("Height (mm)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("convert_custom_height")
+                                            )
+                                        }
+                                    }
+
+                                    // Fine JPEG quality + scaling + margin slider
+                                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Fine JPEG Quality",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "$jpegQuality%",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Slider(
+                                                value = jpegQuality.toFloat(),
+                                                onValueChange = { jpegQuality = it.roundToInt().coerceIn(20, 100) },
+                                                valueRange = 20f..100f,
+                                                modifier = Modifier.testTag("convert_quality_slider")
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Margin Width",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "${marginMm.roundToInt()} mm",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Slider(
+                                                value = marginMm,
+                                                onValueChange = { marginMm = it.coerceIn(0f, 36f) },
+                                                valueRange = 0f..36f,
+                                                modifier = Modifier.testTag("convert_margin_slider")
+                                            )
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                ScalingOption.entries.forEach { sc ->
+                                                    FilterChip(
+                                                        selected = scaling == sc,
+                                                        onClick = { scaling = sc },
+                                                        label = { Text(sc.label) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Pages Per Sheet (N-up)
+                                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.GridView,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Pages Per Sheet",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (perSheetCount == 1) "1/sheet" else "${effectiveCols}×${effectiveRows}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                PagesPerSheetPreset.entries.forEach { preset ->
+                                                    FilterChip(
+                                                        selected = pagesPerSheet == preset,
+                                                        onClick = {
+                                                            pagesPerSheet = preset
+                                                            if (preset != PagesPerSheetPreset.CUSTOM) {
+                                                                sheetCustomCols = preset.cols
+                                                                sheetCustomRows = preset.rows
+                                                            }
+                                                        },
+                                                        label = { Text(preset.label) }
+                                                    )
+                                                }
+                                            }
+                                            if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    SheetCountStepper(
+                                                        label = "Columns",
+                                                        value = sheetCustomCols,
+                                                        onDecrement = { if (sheetCustomCols > 1) sheetCustomCols-- },
+                                                        onIncrement = { if (sheetCustomCols < 6) sheetCustomCols++ },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    SheetCountStepper(
+                                                        label = "Rows",
+                                                        value = sheetCustomRows,
+                                                        onDecrement = { if (sheetCustomRows > 1) sheetCustomRows-- },
+                                                        onIncrement = { if (sheetCustomRows < 6) sheetCustomRows++ },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                            if (perSheetCount > 1) {
+                                                Row(
+                                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    SheetOrderOption.entries.forEach { ord ->
+                                                        FilterChip(
+                                                            selected = sheetOrder == ord,
+                                                            onClick = { sheetOrder = ord },
+                                                            label = { Text(ord.label) }
+                                                        )
+                                                    }
+                                                }
+                                                Slider(
+                                                    value = cellGapMm,
+                                                    onValueChange = { cellGapMm = it.coerceIn(0f, 16f) },
+                                                    valueRange = 0f..16f
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Background, border & page numbers
+                                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Page Background & Extras",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                PageBackgroundOption.entries.forEach { bg ->
+                                                    FilterChip(
+                                                        selected = pageBackground == bg,
+                                                        onClick = { pageBackground = bg },
+                                                        leadingIcon = {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(14.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(bg.r, bg.g, bg.b))
+                                                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                            )
+                                                        },
+                                                        label = { Text(bg.label) }
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Filled.BorderOuter, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Text("Image Border Frame", style = MaterialTheme.typography.bodyMedium)
+                                                }
+                                                Switch(checked = addThinBorder, onCheckedChange = { addThinBorder = it })
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Filled.FormatListNumbered, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Text("Include Page Numbers", style = MaterialTheme.typography.bodyMedium)
+                                                }
+                                                Switch(checked = includePageNumbers, onCheckedChange = { includePageNumbers = it })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Bottom Action Row: PREVIEW (outlined pill) + CONVERT (filled pill)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showPreviewAndAdvanced = !showPreviewAndAdvanced },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .testTag("convert_preview_toggle")
+                                ) {
+                                    Text(
+                                        text = if (showPreviewAndAdvanced) "HIDE PREVIEW" else "PREVIEW",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val cfg = buildConfig()
+                                        workspaceViewModel.updateDraftConfig(cfg)
+                                        workspaceViewModel.convertToPdf(cfg, onSuccess = onSuccess)
+                                    },
+                                    enabled = !conversionState.isConverting && !passwordMismatch && !passwordEmpty,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .testTag("convert_start_button")
+                                ) {
+                                    Text(
+                                        text = "CONVERT",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    ConvertSheetView.COMPRESSION -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { activeView = ConvertSheetView.MAIN }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to convert settings"
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Compression Settings",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (estimatedSize > 0) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "~${StorageHelper.formatFileSize(estimatedSize)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
                                 }
+                            }
+
+                            // Reduce Size Further toggle card
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { reduceSizeFurther = !reduceSizeFurther }
+                                    .testTag("compression_reduce_further")
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Page Cell Gap", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("${cellGapMm.roundToInt()} mm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                }
-                                Slider(
-                                    value = cellGapMm,
-                                    onValueChange = { cellGapMm = it.coerceIn(0f, 16f) },
-                                    valueRange = 0f..16f,
-                                    modifier = Modifier.testTag("convert_nup_gap_slider")
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. Page Margin Presets + Custom Margin Slider (0–36 mm)
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Page Margin",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${marginMm.roundToInt()} mm",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PageMarginOption.entries.forEach { m ->
-                                FilterChip(
-                                    selected = margin == m && kotlin.math.abs(marginMm - (m.marginPt / MM_TO_PT)) < 0.5f,
-                                    onClick = {
-                                        margin = m
-                                        marginMm = m.marginPt / MM_TO_PT
-                                    },
-                                    label = { Text(m.label) },
-                                    modifier = Modifier.testTag("convert_margin_${m.name.lowercase()}")
-                                )
-                            }
-                        }
-                        Slider(
-                            value = marginMm,
-                            onValueChange = { marginMm = it.coerceIn(0f, 36f) },
-                            valueRange = 0f..36f,
-                            modifier = Modifier.testTag("convert_margin_slider")
-                        )
-                    }
-                }
-
-                // 4. Page Background, Image Border, Page Numbers & Password
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Page Background & Extras",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PageBackgroundOption.entries.forEach { bg ->
-                                FilterChip(
-                                    selected = pageBackground == bg,
-                                    onClick = { pageBackground = bg },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(bg.r, bg.g, bg.b))
-                                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Reduce Size Further",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
+                                        Text(
+                                            text = "Conversion time will be slightly longer",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Switch(
+                                        checked = reduceSizeFurther,
+                                        onCheckedChange = { reduceSizeFurther = it }
+                                    )
+                                }
+                            }
+
+                            // Radio cards matching video order
+                            compressionDisplayOrder.forEach { tier ->
+                                val selected = compressionTier == tier
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f)
                                     },
-                                    label = { Text(bg.label) },
-                                    modifier = Modifier.testTag("convert_bg_${bg.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.BorderOuter, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column {
-                                    Text("Image Border Frame", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Subtle crisp hairline around each photo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Switch(checked = addThinBorder, onCheckedChange = { addThinBorder = it })
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.FormatListNumbered, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column {
-                                    Text("Include Page Numbers", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Footer label (e.g. 1 / ${images.size})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Switch(checked = includePageNumbers, onCheckedChange = { includePageNumbers = it })
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column {
-                                    Text("Protect with Password", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("AES-128 PDF password encryption", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Switch(checked = protectWithPassword, onCheckedChange = { protectWithPassword = it })
-                        }
-
-                        AnimatedVisibility(
-                            visible = protectWithPassword,
-                            enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = { Text("Password") },
-                                    singleLine = true,
-                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    trailingIcon = {
-                                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                            Icon(
-                                                if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                contentDescription = "Toggle password visibility"
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            compressionTier = tier
+                                            jpegQuality = tier.jpegQuality
+                                        }
+                                        .testTag("convert_compression_${tier.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = compressionDisplayTitle(tier),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = compressionDisplaySubtitle(tier),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = confirmPassword,
-                                    onValueChange = { confirmPassword = it },
-                                    label = { Text("Confirm Password") },
-                                    singleLine = true,
-                                    isError = passwordMismatch,
-                                    supportingText = if (passwordMismatch) { { Text("Passwords do not match") } } else null,
-                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    modifier = Modifier.fillMaxWidth()
+                                        RadioButton(
+                                            selected = selected,
+                                            onClick = {
+                                                compressionTier = tier
+                                                jpegQuality = tier.jpegQuality
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Button(
+                                onClick = { activeView = ConvertSheetView.MAIN },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("compression_ok_button")
+                            ) {
+                                Text(
+                                    text = "OK",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
                 }
-
-                Button(
-                    onClick = {
-                        val cfg = buildConfig()
-                        workspaceViewModel.updateDraftConfig(cfg)
-                        workspaceViewModel.convertToPdf(cfg, onSuccess = onSuccess)
-                    },
-                    enabled = !conversionState.isConverting && !passwordMismatch && !passwordEmpty,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("convert_start_button")
-                ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (perSheetCount > 1) {
-                            "Craft PDF ($expectedOutputSheets sheet${if (expectedOutputSheets == 1) "" else "s"} • $perSheetCount/sheet)"
-                        } else {
-                            "Craft PDF (${images.size} pages)"
-                        },
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    // PDF Page Size Radio Dialog
+    if (showPageSizeDialog) {
+        var pendingSize by remember(pageSize) { mutableStateOf(pageSize) }
+        AlertDialog(
+            onDismissRequest = { showPageSizeDialog = false },
+            title = { Text("PDF Page Size") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PageSizePreset.entries.forEach { preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { pendingSize = preset }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = pendingSize == preset,
+                                onClick = { pendingSize = preset }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pageSize = pendingSize
+                        if (pendingSize == PageSizePreset.CUSTOM) {
+                            showPreviewAndAdvanced = true
+                        }
+                        showPageSizeDialog = false
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPageSizeDialog = false }) { Text("CANCEL") }
+            }
+        )
+    }
+
+    // Orientation Radio Dialog
+    if (showOrientationDialog) {
+        var pendingOrientation by remember(orientation) { mutableStateOf(orientation) }
+        AlertDialog(
+            onDismissRequest = { showOrientationDialog = false },
+            title = { Text("Orientation") },
+            text = {
+                Column {
+                    PageOrientationOption.entries.forEach { opt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { pendingOrientation = opt }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = pendingOrientation == opt,
+                                onClick = { pendingOrientation = opt }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = opt.label,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        orientation = pendingOrientation
+                        showOrientationDialog = false
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOrientationDialog = false }) { Text("CANCEL") }
+            }
+        )
     }
 
     if (conversionState.isConverting) {
@@ -781,11 +1113,11 @@ fun ConvertSettingsSheet(
         )
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Crafting PDF…") },
+            title = { Text("Creating PDF…") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = if (perSheetCount > 1) "Crafting sheet $cur of $total…" else "Crafting page $cur of $total…",
+                        text = if (perSheetCount > 1) "Building sheet $cur of $total…" else "Building page $cur of $total…",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     LinearProgressIndicator(
@@ -810,6 +1142,50 @@ fun ConvertSettingsSheet(
             confirmButton = {
                 TextButton(onClick = { workspaceViewModel.clearConversionError() }) { Text("OK") }
             }
+        )
+    }
+}
+
+@Composable
+private fun ConvertSheetChevronRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -951,7 +1327,7 @@ private fun PageLayoutPreviewCard(
 
                         if (mPx > 1f) {
                             drawRect(
-                                color = DeloSapphire.copy(alpha = 0.45f),
+                                color = DeloSapphireInk.copy(alpha = 0.45f),
                                 topLeft = Offset(mPx, mPx),
                                 size = Size(availW, availH),
                                 style = Stroke(
@@ -979,7 +1355,7 @@ private fun PageLayoutPreviewCard(
                             val imgH = (cellH - imgPad * 2f).coerceAtLeast(2f)
 
                             drawRoundRect(
-                                color = DeloSapphire.copy(alpha = 0.24f),
+                                color = DeloSapphireInk.copy(alpha = 0.22f),
                                 topLeft = Offset(imgLeft, imgTop),
                                 size = Size(imgW, imgH),
                                 cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
@@ -998,7 +1374,7 @@ private fun PageLayoutPreviewCard(
                                 val labelLayout = textMeasurer.measure(
                                     text = "${slot + 1}",
                                     style = TextStyle(
-                                        color = if (pageBackground == PageBackgroundOption.DARK) Color.White else DeloSapphire,
+                                        color = if (pageBackground == PageBackgroundOption.DARK) Color.White else DeloSapphireInk,
                                         fontSize = if (perSheet <= 6) 7.sp else 5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
