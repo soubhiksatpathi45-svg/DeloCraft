@@ -37,10 +37,17 @@ data class PdfListRowModel(
     val pageBadgeText: String
 )
 
+@Immutable
+data class PdfListSnapshot(
+    val rows: List<PdfListRowModel> = emptyList(),
+    val docs: List<PdfDocument> = emptyList()
+)
+
 private val RowDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM/dd HH:mm", Locale.US)
 }
 
+@Immutable
 data class HomeUiState(
     val selectedTab: HomeTab = HomeTab.ALL,
     val searchQuery: String = "",
@@ -71,45 +78,63 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         .map { QueryCriteria(it.selectedTab, it.searchQuery, it.sortOption) }
         .distinctUntilChanged()
 
-    private val rawRowsFlow = combine(
-        container.pdfRepository.allPdfs,
-        container.pdfRepository.createdPdfs,
-        container.pdfRepository.recentPdfs,
-        container.pdfRepository.favoritePdfs,
+    // Observe Room ONCE (instead of 4 separate SQLite queries) and filter/sort/format off the Main thread.
+    private val snapshotFlow: StateFlow<PdfListSnapshot> = combine(
+        container.pdfRepository.allPdfs.distinctUntilChanged(),
         queryCriteriaFlow
-    ) { all, created, recent, favs, criteria ->
+    ) { all, criteria ->
         val base = when (criteria.selectedTab) {
             HomeTab.ALL -> all
-            HomeTab.CREATED -> created
-            HomeTab.RECENT -> recent
-            HomeTab.FAVORITES -> favs
+            HomeTab.CREATED -> all.filter { it.isCreatedByApp }
+            HomeTab.RECENT -> all.filter { it.lastOpenedAt > 0L }
+            HomeTab.FAVORITES -> all.filter { it.isFavorite }
         }
         val filtered = if (criteria.searchQuery.isBlank()) {
             base
         } else {
-            val q = criteria.searchQuery.trim().lowercase()
-            base.filter { it.displayName.lowercase().contains(q) }
+            val q = criteria.searchQuery.trim().lowercase(Locale.US)
+            base.filter { it.displayName.lowercase(Locale.US).contains(q) }
         }
         val sorted = applySort(filtered, criteria.sortOption, criteria.selectedTab)
         val dateFmt = RowDateFormatter.get()
-        sorted.map { doc ->
+        val rows = sorted.map { doc ->
             val dateStr = dateFmt?.format(Date(doc.modifiedAt)).orEmpty()
             val sizeStr = StorageHelper.formatFileSize(doc.fileSizeBytes)
+            val badge = when {
+                doc.isPasswordProtected -> "Lock"
+                doc.isCorrupted -> "—"
+                doc.pageCount > 0 -> "${doc.pageCount}"
+                else -> "Lock"
+            }
+            val gridStatus = when {
+                doc.isPasswordProtected -> "Locked"
+                doc.isCorrupted -> "Error"
+                doc.pageCount > 0 -> "${doc.pageCount}p"
+                else -> "Locked"
+            }
             PdfListRowModel(
                 doc = doc,
                 metaText = "$dateStr   $sizeStr",
-                gridMetaText = "$sizeStr • ${if (doc.pageCount > 0) "${doc.pageCount}p" else "Locked"}",
-                pageBadgeText = if (doc.pageCount > 0) "${doc.pageCount}" else "Lock"
+                gridMetaText = "$sizeStr • $gridStatus",
+                pageBadgeText = badge
             )
         }
-    }.flowOn(Dispatchers.Default)
+        PdfListSnapshot(rows = rows, docs = sorted)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PdfListSnapshot())
 
-    val displayedRows: StateFlow<List<PdfListRowModel>> = rawRowsFlow
+    val listSnapshot: StateFlow<PdfListSnapshot> = snapshotFlow
+
+    val displayedRows: StateFlow<List<PdfListRowModel>> = snapshotFlow
+        .map { it.rows }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val displayedDocs: StateFlow<List<PdfDocument>> = displayedRows
-        .map { rows -> rows.map { it.doc } }
-        .flowOn(Dispatchers.Default)
+    val displayedDocs: StateFlow<List<PdfDocument>> = snapshotFlow
+        .map { it.docs }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var syncJob: Job? = null

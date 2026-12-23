@@ -30,6 +30,7 @@ import androidx.navigation.toRoute
 import com.example.data.local.StoragePermissionHelper
 import com.example.domain.model.AppPreferences
 import com.example.engine.DevicePerformanceProfile
+import com.example.engine.runCatchingCancellable
 import com.example.ui.navigation.DeloRoute
 import com.example.ui.screens.CameraScannerScreen
 import com.example.ui.screens.ConversionSuccessScreen
@@ -112,7 +113,7 @@ class MainActivity : ComponentActivity() {
 
             val context = LocalContext.current
             val profile = remember(prefs.performanceMode) {
-                DevicePerformanceProfile.detect(context, prefs.performanceMode)
+                DevicePerformanceProfile.detect(context.applicationContext, prefs.performanceMode)
             }
             LaunchedEffect(profile) {
                 if (appContainer.performanceProfile != profile) {
@@ -142,7 +143,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(incomingUri) {
                     if (incomingUri != null) {
                         pendingIncomingPdfUri.value = null
-                        val imported = appContainer.pdfRepository.importSafPdf(incomingUri)
+                        val imported = runCatchingCancellable {
+                            appContainer.pdfRepository.importSafPdf(incomingUri)
+                        }.getOrNull()
                         if (imported != null) {
                             if (splashCompleted.value) {
                                 navController.navigate(DeloRoute.PdfReader(imported.id)) {

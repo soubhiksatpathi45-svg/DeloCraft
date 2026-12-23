@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -45,6 +46,28 @@ interface PdfDocumentDao {
     @Update
     suspend fun update(entity: PdfDocumentEntity)
 
+    @Update
+    suspend fun updateAll(entities: List<PdfDocumentEntity>)
+
+    @Transaction
+    suspend fun applyDeviceSyncBatch(
+        deleteIds: List<Long>,
+        toInsert: List<PdfDocumentEntity>,
+        toUpdate: List<PdfDocumentEntity>
+    ) {
+        if (deleteIds.isNotEmpty()) {
+            deleteIds.chunked(500).forEach { chunk ->
+                deleteByIds(chunk)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            insertAllIgnore(toInsert)
+        }
+        if (toUpdate.isNotEmpty()) {
+            updateAll(toUpdate)
+        }
+    }
+
     @Query("UPDATE pdf_documents SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
@@ -54,10 +77,10 @@ interface PdfDocumentDao {
     @Query("UPDATE pdf_documents SET lastReadPage = :page, lastOpenedAt = :timestamp WHERE id = :id")
     suspend fun updateLastReadPage(id: Long, page: Int, timestamp: Long)
 
-    @Query("UPDATE pdf_documents SET displayName = :newName, filePath = :newPath, contentUri = :newUri, modifiedAt = :modifiedAt WHERE id = :id")
-    suspend fun updateRename(id: Long, newName: String, newPath: String, newUri: String?, modifiedAt: Long)
+    @Query("UPDATE pdf_documents SET displayName = :newName, filePath = :newPath, contentUri = :newUri, modifiedAt = :modifiedAt, thumbnailKey = :thumbnailKey WHERE id = :id")
+    suspend fun updateRename(id: Long, newName: String, newPath: String, newUri: String?, modifiedAt: Long, thumbnailKey: String = "")
 
-    @Query("UPDATE pdf_documents SET isPasswordProtected = :locked, fileSizeBytes = :sizeBytes, pageCount = :pageCount, modifiedAt = :modifiedAt WHERE id = :id")
+    @Query("UPDATE pdf_documents SET isPasswordProtected = :locked, fileSizeBytes = :sizeBytes, pageCount = :pageCount, modifiedAt = :modifiedAt, isCorrupted = 0, thumbnailKey = '' WHERE id = :id")
     suspend fun updateMetadata(id: Long, locked: Boolean, sizeBytes: Long, pageCount: Int, modifiedAt: Long)
 
     @Query("DELETE FROM pdf_documents WHERE id = :id")

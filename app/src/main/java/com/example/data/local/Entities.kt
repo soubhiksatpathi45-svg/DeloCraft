@@ -23,7 +23,9 @@ data class PdfDocumentEntity(
     val lastReadPage: Int = 0,
     val isFavorite: Boolean = false,
     val isCreatedByApp: Boolean = false,
-    val isPasswordProtected: Boolean = false
+    val isPasswordProtected: Boolean = false,
+    val isCorrupted: Boolean = false,
+    val thumbnailKey: String = ""
 ) {
     fun toDomain() = PdfDocument(
         id = id,
@@ -38,7 +40,9 @@ data class PdfDocumentEntity(
         lastReadPage = lastReadPage,
         isFavorite = isFavorite,
         isCreatedByApp = isCreatedByApp,
-        isPasswordProtected = isPasswordProtected
+        isPasswordProtected = isPasswordProtected,
+        isCorrupted = isCorrupted,
+        thumbnailKey = thumbnailKey
     )
 }
 
@@ -55,7 +59,9 @@ fun PdfDocument.toEntity() = PdfDocumentEntity(
     lastReadPage = lastReadPage,
     isFavorite = isFavorite,
     isCreatedByApp = isCreatedByApp,
-    isPasswordProtected = isPasswordProtected
+    isPasswordProtected = isPasswordProtected,
+    isCorrupted = isCorrupted,
+    thumbnailKey = thumbnailKey
 )
 
 @Entity(tableName = "saved_signatures")

@@ -32,7 +32,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -103,6 +106,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +146,7 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassCircleWell
 import com.example.ui.components.LiquidGlassNavigationRail
 import com.example.ui.components.PdfListItemCard
+import com.example.ui.components.PdfRowContainer
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.ToolArtworkIcon
@@ -179,9 +184,17 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val prefs by homeViewModel.preferences.collectAsStateWithLifecycle()
-    val rows by homeViewModel.displayedRows.collectAsStateWithLifecycle()
-    val docs = remember(rows) { rows.map { it.doc } }
+    val snapshot by homeViewModel.listSnapshot.collectAsStateWithLifecycle()
+    val rows = snapshot.rows
+    val docs = snapshot.docs
     val hasDraft by workspaceViewModel.hasSavedDraft.collectAsStateWithLifecycle()
+
+    // Hoist scroll states above AnimatedContent and empty checks so positions survive tab switches & empty searches
+    val homeListState = rememberLazyListState()
+    val homeGridState = rememberLazyGridState()
+    val filesListState = rememberLazyListState()
+    val filesGridState = rememberLazyGridState()
+    val filesCardGridState = rememberLazyGridState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentSection by remember { mutableStateOf(BottomSection.HOME) }
@@ -212,6 +225,62 @@ fun HomeScreen(
             homeViewModel.importExternalPdfs(uris) { first ->
                 onNavigateToReader(first.id)
             }
+        }
+    }
+
+    val latestSelectionMode by rememberUpdatedState(uiState.isSelectionMode)
+    val latestSearchQuery by rememberUpdatedState(uiState.searchQuery)
+    val latestOnNavigateToReader by rememberUpdatedState(onNavigateToReader)
+    val onOpenSafPicker = remember(safPdfLauncher) {
+        { safPdfLauncher.launch(arrayOf("application/pdf")) }
+    }
+    val onRowClick = remember(homeViewModel) {
+        { doc: PdfDocument ->
+            if (latestSelectionMode) {
+                homeViewModel.toggleItemSelected(doc.id)
+            } else {
+                val q = latestSearchQuery
+                if (q.isNotBlank()) {
+                    homeViewModel.commitRecentSearch(q)
+                }
+                latestOnNavigateToReader(doc.id)
+            }
+        }
+    }
+    val onRowLongClick = remember(homeViewModel) {
+        { doc: PdfDocument -> homeViewModel.toggleSelectionMode(doc.id) }
+    }
+    val onRowToggleFavorite = remember(homeViewModel) {
+        { doc: PdfDocument -> homeViewModel.toggleFavorite(doc) }
+    }
+    val onRowShare = remember(container.shareAndPrintHelper) {
+        { doc: PdfDocument -> container.shareAndPrintHelper.sharePdf(doc) }
+    }
+    val onRowMoreClick = remember {
+        { doc: PdfDocument -> overflowDoc = doc }
+    }
+    val onToggleSelectionModeClick = remember(homeViewModel) {
+        { homeViewModel.toggleSelectionMode() }
+    }
+    val onShowSortMenuClick = remember {
+        { showSortMenu = true }
+    }
+    val onDismissSortMenu = remember {
+        { showSortMenu = false }
+    }
+    val onSelectSortOption = remember(homeViewModel) {
+        { option: SortOption ->
+            homeViewModel.setSortOption(option)
+            showSortMenu = false
+        }
+    }
+    val onDiscardDraft = remember(workspaceViewModel) {
+        { workspaceViewModel.dismissDraft() }
+    }
+    val onResumeDraft = remember(workspaceViewModel, onNavigateToWorkspace) {
+        {
+            workspaceViewModel.restoreDraftWorkspace()
+            onNavigateToWorkspace()
         }
     }
 
@@ -493,50 +562,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Draft Recovery Banner
-                AnimatedVisibility(
-                    visible = hasDraft,
-                    enter = fadeIn(DeloMotion.smoothTween(220)) + expandVertically(DeloMotion.smoothTween(260)),
-                    exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(220))
-                ) {
-                    LiquidGlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        accentBorderColor = MaterialTheme.colorScheme.secondary,
-                        selected = true
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Unfinished PDF Draft",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Resume your previous image workspace.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { workspaceViewModel.dismissDraft() }) {
-                                Text("Discard")
-                            }
-                            Button(onClick = {
-                                workspaceViewModel.restoreDraftWorkspace()
-                                onNavigateToWorkspace()
-                            }) {
-                                Text("Resume")
-                            }
-                        }
-                    }
-                }
-
                 AnimatedContent(
                     targetState = currentSection,
                     transitionSpec = {
@@ -544,212 +569,301 @@ fun HomeScreen(
                     },
                     label = "home_section_switch"
                 ) { section ->
-                Column(modifier = Modifier.fillMaxSize()) {
                 if (section == BottomSection.HOME) {
-                    // Home Tab: Adaptive 4x2 or 8x1 Quick Action Grid + "All (N)" Header + Liquid Glass PDF List/Grid
-                    HomeQuickToolsGrid(
-                        columns = adaptive.quickActionColumns,
-                        onSelectTool = toolController.launchTool,
-                        modifier = Modifier.padding(
-                            horizontal = adaptive.overscanHorizontalPadding,
-                            vertical = 6.dp
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // "All (N)" Header Bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = adaptive.overscanHorizontalPadding,
-                                end = (adaptive.overscanHorizontalPadding - 8.dp).coerceAtLeast(8.dp),
-                                top = 4.dp,
-                                bottom = 4.dp
-                            ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "All",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "(${docs.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(
-                            onClick = { homeViewModel.toggleSelectionMode() },
-                            modifier = Modifier.testTag("home_select_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LibraryAddCheck,
-                                contentDescription = "Multi-select PDFs",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Box {
-                            IconButton(
-                                onClick = { showSortMenu = true },
-                                modifier = Modifier.testTag("home_sort_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Sort,
-                                    contentDescription = "Sort PDFs",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            SortDropdownMenu(
-                                expanded = showSortMenu && currentSection == BottomSection.HOME,
-                                current = uiState.sortOption,
-                                onSelect = {
-                                    homeViewModel.setSortOption(it)
-                                    showSortMenu = false
-                                },
-                                onDismiss = { showSortMenu = false }
-                            )
-                        }
-                    }
-
-                    HomeDocumentList(
-                        rows = rows,
-                        uiState = uiState,
-                        adaptive = adaptive,
-                        container = container,
-                        homeViewModel = homeViewModel,
-                        onNavigateToGallery = onNavigateToGallery,
-                        onOpenSafPicker = { safPdfLauncher.launch(arrayOf("application/pdf")) },
-                        onNavigateToReader = onNavigateToReader,
-                        onOverflowClick = { overflowDoc = it }
-                    )
-                } else {
-                    // Files Tab: 4 Category Tabs (All PDFs | Created | Recent | Favorites) + Grid/List
-                    PrimaryTabRow(
-                        selectedTabIndex = uiState.selectedTab.ordinal,
-                        containerColor = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onBackground
-                    ) {
-                        HomeTab.entries.forEach { tab ->
-                            Tab(
-                                selected = uiState.selectedTab == tab,
-                                onClick = { homeViewModel.selectTab(tab) },
-                                selectedContentColor = MaterialTheme.colorScheme.primary,
-                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                text = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag("home_tab_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = adaptive.overscanHorizontalPadding,
-                                vertical = 8.dp
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AssistChip(
-                            onClick = { safPdfLauncher.launch(arrayOf("application/pdf")) },
-                            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("Import PDF") },
-                            modifier = Modifier.testTag("chip_import_pdf")
-                        )
-                        AssistChip(
-                            onClick = onNavigateToToolsHub,
-                            leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("All Tools") },
-                            modifier = Modifier.testTag("chip_pdf_tools")
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text(
-                            text = "${docs.size} PDF${if (docs.size == 1) "" else "s"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    AnimatedContent(
-                        targetState = (docs.isEmpty() || !uiState.isGridView),
-                        transitionSpec = {
-                            fadeIn(DeloMotion.smoothTween(200)) togetherWith fadeOut(DeloMotion.smoothTween(140))
-                        },
-                        label = "files_view_mode"
-                    ) { useListView ->
-                    if (useListView) {
-                        HomeDocumentList(
-                            rows = rows,
-                            uiState = uiState,
-                            adaptive = adaptive,
-                            container = container,
-                            homeViewModel = homeViewModel,
-                            onNavigateToGallery = onNavigateToGallery,
-                            onOpenSafPicker = { safPdfLauncher.launch(arrayOf("application/pdf")) },
-                            onNavigateToReader = onNavigateToReader,
-                            onOverflowClick = { overflowDoc = it }
-                        )
-                    } else {
-                        val cols = adaptive.pdfGridColumns
-                        val gridState = rememberLazyGridState()
-                        val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
+                    val bottomPadding = if (adaptive.useNavigationRail) 32.dp else 110.dp
+                    if (adaptive.pdfListColumns > 1) {
+                        val isHomeGridScrolling = remember(homeGridState) { { homeGridState.isScrollInProgress } }
                         LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Fixed(cols),
+                            state = homeGridState,
+                            columns = GridCells.Fixed(adaptive.pdfListColumns),
                             contentPadding = PaddingValues(
                                 start = adaptive.overscanHorizontalPadding,
                                 end = adaptive.overscanHorizontalPadding,
                                 top = 4.dp,
-                                bottom = if (adaptive.useNavigationRail) 32.dp else 110.dp
+                                bottom = bottomPadding
                             ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(
-                                items = rows,
-                                key = { it.doc.id },
-                                contentType = { "pdf_grid_card" }
-                            ) { row ->
-                                val doc = row.doc
-                                val isSelected = doc.id in uiState.selectedIds
-                                PdfGridItemCard(
-                                    row = row,
-                                    searchQuery = uiState.searchQuery,
-                                    isSelectionMode = uiState.isSelectionMode,
-                                    isSelected = isSelected,
-                                    renderCache = container.pdfRenderCache,
-                                    isScrollInProgress = isGridScrolling,
-                                    onClick = {
-                                        if (uiState.isSelectionMode) {
-                                            homeViewModel.toggleItemSelected(doc.id)
-                                        } else {
-                                            if (uiState.searchQuery.isNotBlank()) {
-                                                homeViewModel.commitRecentSearch(uiState.searchQuery)
-                                            }
-                                            onNavigateToReader(doc.id)
-                                        }
-                                    },
-                                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                                    onMoreClick = { overflowDoc = doc }
+                            if (hasDraft) {
+                                item(
+                                    key = "draft_banner",
+                                    contentType = "draft_banner",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    DraftRecoveryBanner(
+                                        onDiscard = onDiscardDraft,
+                                        onResume = onResumeDraft,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            item(
+                                key = "tools_grid",
+                                contentType = "tools_grid",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                HomeQuickToolsGrid(
+                                    columns = adaptive.quickActionColumns,
+                                    onSelectTool = toolController.launchTool,
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                                 )
+                            }
+                            item(
+                                key = "list_header",
+                                contentType = "list_header",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                HomeAllHeader(
+                                    count = docs.size,
+                                    sortMenuExpanded = showSortMenu && currentSection == BottomSection.HOME,
+                                    currentSort = uiState.sortOption,
+                                    onToggleSelectionMode = onToggleSelectionModeClick,
+                                    onOpenSortMenu = onShowSortMenuClick,
+                                    onSelectSortOption = onSelectSortOption,
+                                    onDismissSortMenu = onDismissSortMenu
+                                )
+                            }
+                            if (rows.isEmpty()) {
+                                item(
+                                    key = "empty_state",
+                                    contentType = "empty_state",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    HomeEmptyStateBox(
+                                        uiState = uiState,
+                                        onNavigateToGallery = onNavigateToGallery,
+                                        onOpenSafPicker = onOpenSafPicker,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 40.dp)
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = rows,
+                                    key = { it.doc.id },
+                                    contentType = { "pdf_row" }
+                                ) { row ->
+                                    BoundPdfListItemCard(
+                                        row = row,
+                                        searchQuery = uiState.searchQuery,
+                                        isSelectionMode = uiState.isSelectionMode,
+                                        isSelected = row.doc.id in uiState.selectedIds,
+                                        renderCache = container.pdfRenderCache,
+                                        isScrollInProgress = isHomeGridScrolling,
+                                        onRowClick = onRowClick,
+                                        onRowLongClick = onRowLongClick,
+                                        onRowToggleFavorite = onRowToggleFavorite,
+                                        onRowShare = onRowShare,
+                                        onRowMoreClick = onRowMoreClick
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val isHomeListScrolling = remember(homeListState) { { homeListState.isScrollInProgress } }
+                        LazyColumn(
+                            state = homeListState,
+                            contentPadding = PaddingValues(
+                                start = adaptive.overscanHorizontalPadding,
+                                end = adaptive.overscanHorizontalPadding,
+                                top = 4.dp,
+                                bottom = bottomPadding
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (hasDraft) {
+                                item(key = "draft_banner", contentType = "draft_banner") {
+                                    DraftRecoveryBanner(
+                                        onDiscard = onDiscardDraft,
+                                        onResume = onResumeDraft,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            item(key = "tools_grid", contentType = "tools_grid") {
+                                HomeQuickToolsGrid(
+                                    columns = adaptive.quickActionColumns,
+                                    onSelectTool = toolController.launchTool,
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+                                )
+                            }
+                            item(key = "list_header", contentType = "list_header") {
+                                HomeAllHeader(
+                                    count = docs.size,
+                                    sortMenuExpanded = showSortMenu && currentSection == BottomSection.HOME,
+                                    currentSort = uiState.sortOption,
+                                    onToggleSelectionMode = onToggleSelectionModeClick,
+                                    onOpenSortMenu = onShowSortMenuClick,
+                                    onSelectSortOption = onSelectSortOption,
+                                    onDismissSortMenu = onDismissSortMenu
+                                )
+                            }
+                            if (rows.isEmpty()) {
+                                item(key = "empty_state", contentType = "empty_state") {
+                                    HomeEmptyStateBox(
+                                        uiState = uiState,
+                                        onNavigateToGallery = onNavigateToGallery,
+                                        onOpenSafPicker = onOpenSafPicker,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 40.dp)
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = rows,
+                                    key = { it.doc.id },
+                                    contentType = { "pdf_row" }
+                                ) { row ->
+                                    BoundPdfListItemCard(
+                                        row = row,
+                                        searchQuery = uiState.searchQuery,
+                                        isSelectionMode = uiState.isSelectionMode,
+                                        isSelected = row.doc.id in uiState.selectedIds,
+                                        renderCache = container.pdfRenderCache,
+                                        isScrollInProgress = isHomeListScrolling,
+                                        onRowClick = onRowClick,
+                                        onRowLongClick = onRowLongClick,
+                                        onRowToggleFavorite = onRowToggleFavorite,
+                                        onRowShare = onRowShare,
+                                        onRowMoreClick = onRowMoreClick
+                                    )
+                                }
                             }
                         }
                     }
+                } else {
+                    // Files Tab: 4 Category Tabs (All PDFs | Created | Recent | Favorites) + Grid/List
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        AnimatedVisibility(
+                            visible = hasDraft,
+                            enter = fadeIn(DeloMotion.smoothTween(220)) + expandVertically(DeloMotion.smoothTween(260)),
+                            exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(220))
+                        ) {
+                            DraftRecoveryBanner(
+                                onDiscard = onDiscardDraft,
+                                onResume = onResumeDraft,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        PrimaryTabRow(
+                            selectedTabIndex = uiState.selectedTab.ordinal,
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onBackground
+                        ) {
+                            HomeTab.entries.forEach { tab ->
+                                Tab(
+                                    selected = uiState.selectedTab == tab,
+                                    onClick = { homeViewModel.selectTab(tab) },
+                                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = {
+                                        Text(
+                                            text = tab.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("home_tab_${tab.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = adaptive.overscanHorizontalPadding,
+                                    vertical = 8.dp
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AssistChip(
+                                onClick = onOpenSafPicker,
+                                leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("Import PDF") },
+                                modifier = Modifier.testTag("chip_import_pdf")
+                            )
+                            AssistChip(
+                                onClick = onNavigateToToolsHub,
+                                leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("All Tools") },
+                                modifier = Modifier.testTag("chip_pdf_tools")
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = "${docs.size} PDF${if (docs.size == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        AnimatedContent(
+                            targetState = (docs.isEmpty() || !uiState.isGridView),
+                            transitionSpec = {
+                                fadeIn(DeloMotion.smoothTween(200)) togetherWith fadeOut(DeloMotion.smoothTween(140))
+                            },
+                            label = "files_view_mode"
+                        ) { useListView ->
+                            if (useListView) {
+                                HomeDocumentList(
+                                    rows = rows,
+                                    uiState = uiState,
+                                    adaptive = adaptive,
+                                    container = container,
+                                    listState = filesListState,
+                                    gridState = filesGridState,
+                                    onNavigateToGallery = onNavigateToGallery,
+                                    onOpenSafPicker = onOpenSafPicker,
+                                    onRowClick = onRowClick,
+                                    onRowLongClick = onRowLongClick,
+                                    onRowToggleFavorite = onRowToggleFavorite,
+                                    onRowShare = onRowShare,
+                                    onRowMoreClick = onRowMoreClick
+                                )
+                            } else {
+                                val cols = adaptive.pdfGridColumns
+                                val isGridScrolling = remember(filesCardGridState) { { filesCardGridState.isScrollInProgress } }
+                                LazyVerticalGrid(
+                                    state = filesCardGridState,
+                                    columns = GridCells.Fixed(cols),
+                                    contentPadding = PaddingValues(
+                                        start = adaptive.overscanHorizontalPadding,
+                                        end = adaptive.overscanHorizontalPadding,
+                                        top = 4.dp,
+                                        bottom = if (adaptive.useNavigationRail) 32.dp else 110.dp
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(
+                                        items = rows,
+                                        key = { it.doc.id },
+                                        contentType = { "pdf_grid_card" }
+                                    ) { row ->
+                                        BoundPdfGridItemCard(
+                                            row = row,
+                                            searchQuery = uiState.searchQuery,
+                                            isSelectionMode = uiState.isSelectionMode,
+                                            isSelected = row.doc.id in uiState.selectedIds,
+                                            renderCache = container.pdfRenderCache,
+                                            isScrollInProgress = isGridScrolling,
+                                            onRowClick = onRowClick,
+                                            onRowLongClick = onRowLongClick,
+                                            onRowMoreClick = onRowMoreClick
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
                 }
                 }
             }
@@ -1006,41 +1120,227 @@ private fun HomeQuickToolsGrid(
 }
 
 @Composable
+private fun DraftRecoveryBanner(
+    onDiscard: () -> Unit,
+    onResume: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LiquidGlassCard(
+        modifier = modifier.fillMaxWidth(),
+        accentBorderColor = MaterialTheme.colorScheme.secondary,
+        selected = true
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Unfinished PDF Draft",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Resume your previous image workspace.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onDiscard) {
+                Text("Discard")
+            }
+            Button(onClick = onResume) {
+                Text("Resume")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAllHeader(
+    count: Int,
+    sortMenuExpanded: Boolean,
+    currentSort: SortOption,
+    onToggleSelectionMode: () -> Unit,
+    onOpenSortMenu: () -> Unit,
+    onSelectSortOption: (SortOption) -> Unit,
+    onDismissSortMenu: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "All",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "($count)",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        IconButton(
+            onClick = onToggleSelectionMode,
+            modifier = Modifier.testTag("home_select_mode_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.LibraryAddCheck,
+                contentDescription = "Multi-select PDFs",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Box {
+            IconButton(
+                onClick = onOpenSortMenu,
+                modifier = Modifier.testTag("home_sort_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = "Sort PDFs",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SortDropdownMenu(
+                expanded = sortMenuExpanded,
+                current = currentSort,
+                onSelect = onSelectSortOption,
+                onDismiss = onDismissSortMenu
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeEmptyStateBox(
+    uiState: HomeUiState,
+    onNavigateToGallery: () -> Unit,
+    onOpenSafPicker: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        val emptyTitle = when {
+            uiState.searchQuery.isNotBlank() -> "No matches"
+            uiState.selectedTab == HomeTab.FAVORITES -> "No favorites yet"
+            uiState.selectedTab == HomeTab.RECENT -> "Nothing opened yet"
+            uiState.selectedTab == HomeTab.CREATED -> "No PDFs created yet"
+            else -> "No PDFs here yet"
+        }
+        val emptySubtitle = when {
+            uiState.searchQuery.isNotBlank() -> "Try a different search word."
+            else -> "Pick photos, scan a page, or open a PDF from your phone."
+        }
+        EmptyDocumentsState(
+            title = emptyTitle,
+            subtitle = emptySubtitle,
+            primaryActionLabel = "Pick Photos",
+            onPrimaryAction = onNavigateToGallery,
+            secondaryActionLabel = "Open PDF",
+            onSecondaryAction = onOpenSafPicker
+        )
+    }
+}
+
+@Composable
+private fun BoundPdfListItemCard(
+    row: PdfListRowModel,
+    searchQuery: String,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    renderCache: com.example.engine.PdfRenderCache,
+    isScrollInProgress: () -> Boolean,
+    onRowClick: (PdfDocument) -> Unit,
+    onRowLongClick: (PdfDocument) -> Unit,
+    onRowToggleFavorite: (PdfDocument) -> Unit,
+    onRowShare: (PdfDocument) -> Unit,
+    onRowMoreClick: (PdfDocument) -> Unit
+) {
+    val doc = row.doc
+    val onClick = remember(doc, onRowClick) { { onRowClick(doc) } }
+    val onLongClick = remember(doc, onRowLongClick) { { onRowLongClick(doc) } }
+    val onToggleFavorite = remember(doc, onRowToggleFavorite) { { onRowToggleFavorite(doc) } }
+    val onShareClick = remember(doc, onRowShare) { { onRowShare(doc) } }
+    val onMoreClick = remember(doc, onRowMoreClick) { { onRowMoreClick(doc) } }
+
+    PdfListItemCard(
+        doc = doc,
+        searchQuery = searchQuery,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        renderCache = renderCache,
+        metaText = row.metaText,
+        pageBadgeText = row.pageBadgeText,
+        isScrollInProgress = isScrollInProgress,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onToggleFavorite = onToggleFavorite,
+        onShareClick = onShareClick,
+        onMoreClick = onMoreClick
+    )
+}
+
+@Composable
+private fun BoundPdfGridItemCard(
+    row: PdfListRowModel,
+    searchQuery: String,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    renderCache: com.example.engine.PdfRenderCache,
+    isScrollInProgress: () -> Boolean,
+    onRowClick: (PdfDocument) -> Unit,
+    onRowLongClick: (PdfDocument) -> Unit,
+    onRowMoreClick: (PdfDocument) -> Unit
+) {
+    val doc = row.doc
+    val onClick = remember(doc, onRowClick) { { onRowClick(doc) } }
+    val onLongClick = remember(doc, onRowLongClick) { { onRowLongClick(doc) } }
+    val onMoreClick = remember(doc, onRowMoreClick) { { onRowMoreClick(doc) } }
+
+    PdfGridItemCard(
+        row = row,
+        searchQuery = searchQuery,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        renderCache = renderCache,
+        isScrollInProgress = isScrollInProgress,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onMoreClick = onMoreClick
+    )
+}
+
+@Composable
 private fun HomeDocumentList(
     rows: List<PdfListRowModel>,
     uiState: HomeUiState,
     adaptive: DeloAdaptiveLayout,
     container: AppContainer,
-    homeViewModel: HomeViewModel,
+    listState: LazyListState,
+    gridState: LazyGridState,
     onNavigateToGallery: () -> Unit,
     onOpenSafPicker: () -> Unit,
-    onNavigateToReader: (Long) -> Unit,
-    onOverflowClick: (PdfDocument) -> Unit
+    onRowClick: (PdfDocument) -> Unit,
+    onRowLongClick: (PdfDocument) -> Unit,
+    onRowToggleFavorite: (PdfDocument) -> Unit,
+    onRowShare: (PdfDocument) -> Unit,
+    onRowMoreClick: (PdfDocument) -> Unit
 ) {
     if (rows.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val emptyTitle = when {
-                uiState.searchQuery.isNotBlank() -> "No matches"
-                uiState.selectedTab == HomeTab.FAVORITES -> "No favorites yet"
-                uiState.selectedTab == HomeTab.RECENT -> "Nothing opened yet"
-                uiState.selectedTab == HomeTab.CREATED -> "No PDFs created yet"
-                else -> "No PDFs here yet"
-            }
-            val emptySubtitle = when {
-                uiState.searchQuery.isNotBlank() -> "Try a different search word."
-                else -> "Pick photos, scan a page, or open a PDF from your phone."
-            }
-            EmptyDocumentsState(
-                title = emptyTitle,
-                subtitle = emptySubtitle,
-                primaryActionLabel = "Pick Photos",
-                onPrimaryAction = onNavigateToGallery,
-                secondaryActionLabel = "Open PDF",
-                onSecondaryAction = onOpenSafPicker
-            )
-        }
+        HomeEmptyStateBox(
+            uiState = uiState,
+            onNavigateToGallery = onNavigateToGallery,
+            onOpenSafPicker = onOpenSafPicker,
+            modifier = Modifier.fillMaxSize()
+        )
     } else if (adaptive.pdfListColumns > 1) {
-        val gridState = rememberLazyGridState()
         val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
         LazyVerticalGrid(
             state = gridState,
@@ -1058,38 +1358,24 @@ private fun HomeDocumentList(
             items(
                 items = rows,
                 key = { it.doc.id },
-                contentType = { "pdf_list_card" }
+                contentType = { "pdf_row" }
             ) { row ->
-                val doc = row.doc
-                val isSelected = doc.id in uiState.selectedIds
-                PdfListItemCard(
-                    doc = doc,
+                BoundPdfListItemCard(
+                    row = row,
                     searchQuery = uiState.searchQuery,
                     isSelectionMode = uiState.isSelectionMode,
-                    isSelected = isSelected,
+                    isSelected = row.doc.id in uiState.selectedIds,
                     renderCache = container.pdfRenderCache,
-                    metaText = row.metaText,
-                    pageBadgeText = row.pageBadgeText,
                     isScrollInProgress = isGridScrolling,
-                    onClick = {
-                        if (uiState.isSelectionMode) {
-                            homeViewModel.toggleItemSelected(doc.id)
-                        } else {
-                            if (uiState.searchQuery.isNotBlank()) {
-                                homeViewModel.commitRecentSearch(uiState.searchQuery)
-                            }
-                            onNavigateToReader(doc.id)
-                        }
-                    },
-                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                    onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
-                    onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
-                    onMoreClick = { onOverflowClick(doc) }
+                    onRowClick = onRowClick,
+                    onRowLongClick = onRowLongClick,
+                    onRowToggleFavorite = onRowToggleFavorite,
+                    onRowShare = onRowShare,
+                    onRowMoreClick = onRowMoreClick
                 )
             }
         }
     } else {
-        val listState = rememberLazyListState()
         val isListScrolling = remember(listState) { { listState.isScrollInProgress } }
         LazyColumn(
             state = listState,
@@ -1105,33 +1391,20 @@ private fun HomeDocumentList(
             items(
                 items = rows,
                 key = { it.doc.id },
-                contentType = { "pdf_list_card" }
+                contentType = { "pdf_row" }
             ) { row ->
-                val doc = row.doc
-                val isSelected = doc.id in uiState.selectedIds
-                PdfListItemCard(
-                    doc = doc,
+                BoundPdfListItemCard(
+                    row = row,
                     searchQuery = uiState.searchQuery,
                     isSelectionMode = uiState.isSelectionMode,
-                    isSelected = isSelected,
+                    isSelected = row.doc.id in uiState.selectedIds,
                     renderCache = container.pdfRenderCache,
-                    metaText = row.metaText,
-                    pageBadgeText = row.pageBadgeText,
                     isScrollInProgress = isListScrolling,
-                    onClick = {
-                        if (uiState.isSelectionMode) {
-                            homeViewModel.toggleItemSelected(doc.id)
-                        } else {
-                            if (uiState.searchQuery.isNotBlank()) {
-                                homeViewModel.commitRecentSearch(uiState.searchQuery)
-                            }
-                            onNavigateToReader(doc.id)
-                        }
-                    },
-                    onLongClick = { homeViewModel.toggleSelectionMode(doc.id) },
-                    onToggleFavorite = { homeViewModel.toggleFavorite(doc) },
-                    onShareClick = { container.shareAndPrintHelper.sharePdf(doc) },
-                    onMoreClick = { onOverflowClick(doc) }
+                    onRowClick = onRowClick,
+                    onRowLongClick = onRowLongClick,
+                    onRowToggleFavorite = onRowToggleFavorite,
+                    onRowShare = onRowShare,
+                    onRowMoreClick = onRowMoreClick
                 )
             }
         }
@@ -1151,13 +1424,12 @@ private fun PdfGridItemCard(
     onMoreClick: () -> Unit
 ) {
     val doc = row.doc
-    LiquidGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        accentBorderColor = if (isSelected) MaterialTheme.colorScheme.secondary else null,
+    PdfRowContainer(
         selected = isSelected,
         onClick = onClick,
-        onLongClick = onLongClick
+        onLongClick = onLongClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box(

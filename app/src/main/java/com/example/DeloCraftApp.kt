@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.os.StrictMode
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -78,6 +79,16 @@ class DeloCraftApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build()
+            )
+        }
         container = AppContainer(this)
 
         // Warm PDFBox & clean stale temp scratch files off the main thread so cold start is instant

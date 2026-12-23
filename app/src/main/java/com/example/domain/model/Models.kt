@@ -276,7 +276,9 @@ data class PdfDocument(
     val lastReadPage: Int,
     val isFavorite: Boolean,
     val isCreatedByApp: Boolean,
-    val isPasswordProtected: Boolean
+    val isPasswordProtected: Boolean,
+    val isCorrupted: Boolean = false,
+    val thumbnailKey: String = ""
 )
 
 data class SavedSignature(
@@ -320,6 +322,7 @@ data class PdfPageStroke(
     val stroke: DoodlePath
 )
 
+@Immutable
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val defaultCompression: CompressionTier = CompressionTier.MEDIUM,

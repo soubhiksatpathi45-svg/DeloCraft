@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.example.data.local.CachedPdfMeta
 import com.example.data.local.DevicePdfScanner
 import com.example.data.local.DraftSessionDao
 import com.example.data.local.DraftSessionEntity
@@ -17,12 +18,17 @@ import com.example.data.local.StorageHelper
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.SavedSignature
 import com.example.domain.model.WorkspaceImage
+import com.example.engine.PdfRenderCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileNotFoundException
 
 class PdfRepository(
     private val context: Context,
@@ -32,43 +38,70 @@ class PdfRepository(
     private val scanner: DevicePdfScanner,
     private val storageHelper: StorageHelper
 ) {
-    val allPdfs: Flow<List<PdfDocument>> = pdfDao.observeAll().map { list -> list.map { it.toDomain() } }
-    val createdPdfs: Flow<List<PdfDocument>> = pdfDao.observeCreated().map { list -> list.map { it.toDomain() } }
-    val recentPdfs: Flow<List<PdfDocument>> = pdfDao.observeRecent().map { list -> list.map { it.toDomain() } }
-    val favoritePdfs: Flow<List<PdfDocument>> = pdfDao.observeFavorites().map { list -> list.map { it.toDomain() } }
-    val savedSignatures: Flow<List<SavedSignature>> = signatureDao.observeAll().map { list -> list.map { it.toDomain() } }
+    val allPdfs: Flow<List<PdfDocument>> = pdfDao.observeAll()
+        .distinctUntilChanged()
+        .map { list -> list.map { it.toDomain() } }
+    val createdPdfs: Flow<List<PdfDocument>> = pdfDao.observeCreated()
+        .distinctUntilChanged()
+        .map { list -> list.map { it.toDomain() } }
+    val recentPdfs: Flow<List<PdfDocument>> = pdfDao.observeRecent()
+        .distinctUntilChanged()
+        .map { list -> list.map { it.toDomain() } }
+    val favoritePdfs: Flow<List<PdfDocument>> = pdfDao.observeFavorites()
+        .distinctUntilChanged()
+        .map { list -> list.map { it.toDomain() } }
+    val savedSignatures: Flow<List<SavedSignature>> = signatureDao.observeAll()
+        .distinctUntilChanged()
+        .map { list -> list.map { it.toDomain() } }
 
     suspend fun syncWithDevice() = withContext(Dispatchers.IO) {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+
         // 1. Validate existing DB entries for external deletions
         val existing = pdfDao.getAllSnapshot()
-        val missingIds = existing.filter { !scanner.exists(it.filePath, it.contentUri) }.map { it.id }
-        if (missingIds.isNotEmpty()) {
-            pdfDao.deleteByIds(missingIds)
+        val missingIds = ArrayList<Long>()
+        for (doc in existing) {
+            ctx.ensureActive()
+            if (!scanner.exists(doc.filePath, doc.contentUri)) {
+                missingIds.add(doc.id)
+            }
         }
 
-        // 2. Scan device MediaStore + DeloCraft folders (skipping re-inspection for unchanged PDFs)
-        val missingIdSet = missingIds.toSet()
+        // 2. Build metadata cache keyed by both filePath and contentUri (includes corrupted & locked!)
+        val missingIdSet = if (missingIds.isEmpty()) emptySet() else missingIds.toHashSet()
         val aliveExisting = if (missingIdSet.isEmpty()) existing else existing.filter { it.id !in missingIdSet }
         val existingByPath = aliveExisting.associateBy { it.filePath }
         val existingByUri = aliveExisting.mapNotNull { doc -> doc.contentUri?.let { it to doc } }.toMap()
-        val knownMetadata = buildMap<String, com.example.data.local.CachedPdfMeta>(aliveExisting.size * 2) {
+        val knownMetadata = buildMap<String, CachedPdfMeta>(aliveExisting.size * 2) {
             for (doc in aliveExisting) {
-                val meta = com.example.data.local.CachedPdfMeta(
+                val meta = CachedPdfMeta(
                     fileSizeBytes = doc.fileSizeBytes,
                     modifiedAt = doc.modifiedAt,
                     pageCount = doc.pageCount,
-                    isPasswordProtected = doc.isPasswordProtected
+                    isPasswordProtected = doc.isPasswordProtected,
+                    isCorrupted = doc.isCorrupted
                 )
                 put(doc.filePath, meta)
                 doc.contentUri?.let { put(it, meta) }
             }
         }
-        val scanned = scanner.scanDevicePdfs(knownMetadata)
+
+        // 3. Scan device incrementally (skips re-reading unchanged files)
+        val scanned = scanner.scanDevicePdfs(
+            knownMetadata = knownMetadata,
+            checkCanceled = { ctx.ensureActive() }
+        )
+        ctx.ensureActive()
+
+        // 4. Diff and commit all inserts/updates/deletes in ONE atomic Room @Transaction
+        val toInsert = ArrayList<PdfDocumentEntity>()
+        val toUpdate = ArrayList<PdfDocumentEntity>()
         for (info in scanned) {
             val prev = existingByPath[info.filePath]
                 ?: info.contentUri?.let { existingByUri[it] }
             if (prev == null) {
-                pdfDao.insertIgnore(
+                toInsert.add(
                     PdfDocumentEntity(
                         filePath = info.filePath,
                         contentUri = info.contentUri,
@@ -78,27 +111,42 @@ class PdfRepository(
                         createdAt = info.createdAt,
                         modifiedAt = info.modifiedAt,
                         isCreatedByApp = info.isCreatedByApp,
-                        isPasswordProtected = info.isPasswordProtected
+                        isPasswordProtected = info.isPasswordProtected,
+                        isCorrupted = info.isCorrupted,
+                        thumbnailKey = info.thumbnailKey
                     )
                 )
             } else if (
                 prev.fileSizeBytes != info.fileSizeBytes ||
+                prev.modifiedAt != info.modifiedAt ||
                 prev.pageCount != info.pageCount ||
                 prev.isPasswordProtected != info.isPasswordProtected ||
+                prev.isCorrupted != info.isCorrupted ||
+                prev.thumbnailKey != info.thumbnailKey ||
                 (info.contentUri != null && prev.contentUri != info.contentUri) ||
                 prev.displayName != info.displayName
             ) {
-                pdfDao.update(
+                toUpdate.add(
                     prev.copy(
                         displayName = info.displayName,
                         fileSizeBytes = info.fileSizeBytes,
                         pageCount = info.pageCount,
                         modifiedAt = info.modifiedAt,
                         isPasswordProtected = info.isPasswordProtected,
+                        isCorrupted = info.isCorrupted,
+                        thumbnailKey = info.thumbnailKey,
                         contentUri = info.contentUri ?: prev.contentUri
                     )
                 )
             }
+        }
+
+        if (missingIds.isNotEmpty() || toInsert.isNotEmpty() || toUpdate.isNotEmpty()) {
+            pdfDao.applyDeviceSyncBatch(
+                deleteIds = missingIds,
+                toInsert = toInsert,
+                toUpdate = toUpdate
+            )
         }
     }
 
@@ -116,6 +164,7 @@ class PdfRepository(
         isCreatedByApp: Boolean = true
     ): PdfDocument = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
+        val thumbKey = PdfRenderCache.computeBaseThumbnailKey(contentUri ?: filePath, now, fileSizeBytes)
         val existing = pdfDao.getByPath(filePath)
             ?: contentUri?.let { pdfDao.getByContentUri(it) }
         if (existing != null) {
@@ -127,7 +176,9 @@ class PdfRepository(
                 modifiedAt = now,
                 lastOpenedAt = now,
                 isCreatedByApp = isCreatedByApp || existing.isCreatedByApp,
-                isPasswordProtected = isPasswordProtected
+                isPasswordProtected = isPasswordProtected,
+                isCorrupted = false,
+                thumbnailKey = thumbKey
             )
             pdfDao.update(updated)
             pdfDao.getById(existing.id)?.toDomain() ?: updated.toDomain()
@@ -142,7 +193,9 @@ class PdfRepository(
                 modifiedAt = now,
                 lastOpenedAt = now,
                 isCreatedByApp = isCreatedByApp,
-                isPasswordProtected = isPasswordProtected
+                isPasswordProtected = isPasswordProtected,
+                isCorrupted = false,
+                thumbnailKey = thumbKey
             )
             val rowId = pdfDao.insertIgnore(entity)
             val resolvedId = if (rowId != -1L) {
@@ -174,6 +227,8 @@ class PdfRepository(
                 modifiedAt = info.modifiedAt,
                 lastOpenedAt = System.currentTimeMillis(),
                 isPasswordProtected = info.isPasswordProtected,
+                isCorrupted = info.isCorrupted,
+                thumbnailKey = info.thumbnailKey,
                 contentUri = info.contentUri ?: existing.contentUri
             )
             pdfDao.update(updated)
@@ -189,7 +244,9 @@ class PdfRepository(
                 modifiedAt = info.modifiedAt,
                 lastOpenedAt = System.currentTimeMillis(),
                 isCreatedByApp = false,
-                isPasswordProtected = info.isPasswordProtected
+                isPasswordProtected = info.isPasswordProtected,
+                isCorrupted = info.isCorrupted,
+                thumbnailKey = info.thumbnailKey
             )
             val id = pdfDao.insertIgnore(entity)
             val resolved = if (id != -1L) {
@@ -263,7 +320,8 @@ class PdfRepository(
         }
 
         val now = System.currentTimeMillis()
-        pdfDao.updateRename(doc.id, finalDisplayName, newPath, newUri, now)
+        val thumbKey = PdfRenderCache.computeBaseThumbnailKey(newUri ?: newPath, now, doc.fileSizeBytes)
+        pdfDao.updateRename(doc.id, finalDisplayName, newPath, newUri, now, thumbKey)
         pdfDao.getById(doc.id)?.toDomain()
     }
 
@@ -321,8 +379,15 @@ class PdfRepository(
 
     private fun StorageHelper.existsUriOrFile(path: String): Boolean {
         return if (path.startsWith("content://")) {
-            runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }
-                .getOrDefault(false)
+            try {
+                context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false
+            } catch (_: FileNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
         } else {
             File(path).exists()
         }
