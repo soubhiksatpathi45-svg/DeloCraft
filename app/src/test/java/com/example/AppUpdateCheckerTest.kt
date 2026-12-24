@@ -112,4 +112,54 @@ class AppUpdateCheckerTest {
         assertTrue(AppUpdateChecker.shouldRunAutoCheckThisSession())
         assertFalse(AppUpdateChecker.shouldRunAutoCheckThisSession())
     }
+
+    @Test
+    fun evaluateRelease_comparesInstallTimeAgainstPublishTimestamp() {
+        val publishedMs = AppUpdateChecker.parseIso8601UtcMillis("2026-12-24T12:00:00Z")
+        assertNotNull(publishedMs)
+
+        val build14 = AppUpdateChecker.parseReleaseJson(
+            """
+            {
+              "tag_name": "debug-apk-build-14-1",
+              "name": "Debug APK Build #14",
+              "published_at": "2026-12-24T12:00:00Z"
+            }
+            """.trimIndent()
+        )!!
+        assertEquals(publishedMs, build14.publishedAtMillis)
+
+        // Fresh install of the latest build (installed 5 minutes after release was published) -> UpToDate
+        assertTrue(
+            AppUpdateChecker.evaluateRelease(
+                release = build14,
+                currentVersionName = "3.2.1",
+                acknowledgedBuildNumber = 0,
+                installedUpdateTimeMs = publishedMs!! + 300_000L
+            ) is UpdateCheckResult.UpToDate
+        )
+
+        // Release published 5 minutes after this APK was installed -> UpdateAvailable
+        assertTrue(
+            AppUpdateChecker.evaluateRelease(
+                release = build14,
+                currentVersionName = "3.2.1",
+                acknowledgedBuildNumber = 0,
+                installedUpdateTimeMs = publishedMs - 300_000L
+            ) is UpdateCheckResult.UpdateAvailable
+        )
+
+        // Equal or older semantic version always reports UpToDate regardless of timestamps
+        val sameSemver = AppUpdateChecker.parseReleaseJson(
+            """{"tag_name":"v3.2.1","name":"v3.2.1","published_at":"2026-12-25T12:00:00Z"}"""
+        )!!
+        assertTrue(
+            AppUpdateChecker.evaluateRelease(
+                release = sameSemver,
+                currentVersionName = "3.2.1",
+                acknowledgedBuildNumber = 0,
+                installedUpdateTimeMs = publishedMs - 300_000L
+            ) is UpdateCheckResult.UpToDate
+        )
+    }
 }

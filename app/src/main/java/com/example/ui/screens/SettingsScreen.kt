@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
@@ -108,6 +109,7 @@ fun SettingsScreen(
     val prefs by container.preferencesRepository.preferences.collectAsStateWithLifecycle(AppPreferences())
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isAppUpToDate by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateDialogState by remember { mutableStateOf<Pair<AppReleaseInfo, Boolean>?>(null) }
 
@@ -463,8 +465,8 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.SystemUpdate,
-                                    contentDescription = null,
+                                    imageVector = if (isAppUpToDate) Icons.Filled.CheckCircle else Icons.Filled.SystemUpdate,
+                                    contentDescription = if (isAppUpToDate) "Up to date" else null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -478,7 +480,7 @@ fun SettingsScreen(
                                     Text(
                                         text = updateStatusText ?: stringResource(id = R.string.updates_subtitle),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isAppUpToDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -486,22 +488,32 @@ fun SettingsScreen(
                                 enabled = !isCheckingUpdate,
                                 onClick = {
                                     isCheckingUpdate = true
+                                    isAppUpToDate = false
                                     updateStatusText = context.getString(R.string.updates_checking)
                                     scope.launch {
                                         when (val result = AppUpdateChecker.checkForUpdates(context)) {
                                             is UpdateCheckResult.UpdateAvailable -> {
+                                                isAppUpToDate = false
                                                 updateStatusText = "Update available: ${result.release.title}"
                                                 updateDialogState = result.release to true
                                             }
                                             is UpdateCheckResult.LatestBuildPrompt -> {
+                                                isAppUpToDate = false
                                                 updateStatusText = "Latest GitHub release: ${result.release.tagName}"
                                                 updateDialogState = result.release to false
                                             }
                                             is UpdateCheckResult.UpToDate -> {
-                                                updateStatusText = "You're up to date (${result.latestTag})"
-                                                snackbarHostState.showSnackbar("DeloCraft is up to date!")
+                                                isAppUpToDate = true
+                                                updateStatusText = context.getString(
+                                                    R.string.updates_up_to_date_status,
+                                                    result.latestTag
+                                                )
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.updates_up_to_date_snackbar)
+                                                )
                                             }
                                             is UpdateCheckResult.Error -> {
+                                                isAppUpToDate = false
                                                 updateStatusText = result.message
                                                 snackbarHostState.showSnackbar(result.message)
                                             }
@@ -816,10 +828,16 @@ fun SettingsScreen(
             onMarkInstalled = release.actionBuildNumber?.let { buildNum ->
                 {
                     AppUpdateChecker.acknowledgeBuild(context, buildNum)
-                    updateStatusText = "Marked build #$buildNum as installed"
+                    isAppUpToDate = true
+                    updateStatusText = context.getString(
+                        R.string.updates_up_to_date_status,
+                        release.tagName
+                    )
                     updateDialogState = null
                     scope.launch {
-                        snackbarHostState.showSnackbar("Marked build #$buildNum as current")
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.updates_up_to_date_snackbar)
+                        )
                     }
                 }
             }

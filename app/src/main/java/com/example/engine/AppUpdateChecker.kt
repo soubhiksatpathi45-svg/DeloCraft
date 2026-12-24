@@ -16,6 +16,9 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 data class AppReleaseInfo(
     val tagName: String,
@@ -24,6 +27,7 @@ data class AppReleaseInfo(
     val releaseUrl: String,
     val apkDownloadUrl: String,
     val publishedAt: String?,
+    val publishedAtMillis: Long? = null,
     val actionBuildNumber: Int?
 )
 
@@ -74,7 +78,8 @@ object AppUpdateChecker {
             evaluateRelease(
                 release = release,
                 currentVersionName = currentVersionName,
-                acknowledgedBuildNumber = getAcknowledgedBuildNumber(context)
+                acknowledgedBuildNumber = getAcknowledgedBuildNumber(context),
+                installedUpdateTimeMs = getInstalledAppUpdateTimeMs(context)
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -123,6 +128,32 @@ object AppUpdateChecker {
     internal fun parseActionBuildNumber(tagName: String): Int? =
         buildTagRegex.matchEntire(tagName.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
 
+    internal fun parseIso8601UtcMillis(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val normalized = raw.trim()
+            .replace(Regex("\\.\\d+"), "")
+            .let { if (it.endsWith("+00:00")) it.dropLast(6) + "Z" else it }
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }.parse(normalized)?.time
+        }.getOrNull()
+    }
+
+    internal fun getInstalledAppUpdateTimeMs(context: Context): Long? = runCatching {
+        val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.lastUpdateTime.takeIf { it > 0L }
+    }.getOrNull()
+
     /**
      * Returns > 0 if candidate is newer than current, 0 if equal, < 0 if older, or null if not semver.
      */
@@ -153,7 +184,9 @@ object AppUpdateChecker {
         val notes = obj["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val rawHtmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val releaseUrl = if (isAllowedGitHubUrl(rawHtmlUrl)) rawHtmlUrl else DEFAULT_RELEASES_URL
-        val publishedAt = obj["published_at"]?.jsonPrimitive?.contentOrNull?.take(10)
+        val rawPublishedAt = obj["published_at"]?.jsonPrimitive?.contentOrNull?.trim()
+        val publishedAt = rawPublishedAt?.take(10)
+        val publishedAtMillis = parseIso8601UtcMillis(rawPublishedAt)
 
         var matchedApkUrl: String? = null
         val assets = obj["assets"] as? JsonArray
@@ -176,6 +209,7 @@ object AppUpdateChecker {
             releaseUrl = releaseUrl,
             apkDownloadUrl = matchedApkUrl ?: DEFAULT_DIRECT_APK_URL,
             publishedAt = publishedAt,
+            publishedAtMillis = publishedAtMillis,
             actionBuildNumber = parseActionBuildNumber(tagName)
         )
     }
@@ -183,7 +217,8 @@ object AppUpdateChecker {
     internal fun evaluateRelease(
         release: AppReleaseInfo,
         currentVersionName: String,
-        acknowledgedBuildNumber: Int
+        acknowledgedBuildNumber: Int,
+        installedUpdateTimeMs: Long? = null
     ): UpdateCheckResult {
         val semverCmp = compareSemanticVersions(release.tagName, currentVersionName)
         if (semverCmp != null) {
@@ -193,14 +228,27 @@ object AppUpdateChecker {
                 UpdateCheckResult.UpToDate(currentVersionName, release.tagName, release)
             }
         }
+
         val buildNum = release.actionBuildNumber
+        if (buildNum != null && acknowledgedBuildNumber > 0 && buildNum <= acknowledgedBuildNumber) {
+            return UpdateCheckResult.UpToDate(currentVersionName, release.tagName, release)
+        }
+
+        val publishedMs = release.publishedAtMillis
+        if (publishedMs != null && installedUpdateTimeMs != null && installedUpdateTimeMs >= publishedMs) {
+            return UpdateCheckResult.UpToDate(currentVersionName, release.tagName, release)
+        }
+
         if (buildNum != null) {
             return when {
-                acknowledgedBuildNumber <= 0 -> UpdateCheckResult.LatestBuildPrompt(release)
-                buildNum > acknowledgedBuildNumber -> UpdateCheckResult.UpdateAvailable(release)
-                else -> UpdateCheckResult.UpToDate(currentVersionName, release.tagName, release)
+                acknowledgedBuildNumber > 0 && buildNum > acknowledgedBuildNumber ->
+                    UpdateCheckResult.UpdateAvailable(release)
+                publishedMs != null && installedUpdateTimeMs != null && publishedMs > installedUpdateTimeMs ->
+                    UpdateCheckResult.UpdateAvailable(release)
+                else -> UpdateCheckResult.LatestBuildPrompt(release)
             }
         }
+
         return if (!release.tagName.equals(currentVersionName, ignoreCase = true)) {
             UpdateCheckResult.LatestBuildPrompt(release)
         } else {

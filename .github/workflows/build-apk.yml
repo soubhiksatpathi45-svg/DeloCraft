@@ -62,18 +62,24 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -f "./debug.keystore" ]; then
-            echo "Temporary debug keystore already exists at ./debug.keystore"
+            echo "Debug keystore already exists at ./debug.keystore"
+          elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "Restoring persistent debug keystore from DEBUG_KEYSTORE_BASE64 secret..."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > ./debug.keystore
           else
             KEYTOOL="${JAVA_HOME}/bin/keytool"
             if [ ! -x "$KEYTOOL" ]; then
               echo "ERROR: keytool not found at ${KEYTOOL}."
               exit 1
             fi
+            echo "No DEBUG_KEYSTORE_BASE64 secret set; generating temporary debug keystore..."
             "$KEYTOOL" -genkeypair -noprompt \
               -keystore ./debug.keystore \
               -storepass android \
@@ -85,7 +91,7 @@ jobs:
               -validity 10000
           fi
           if [ ! -f "./debug.keystore" ] || [ ! -s "./debug.keystore" ]; then
-            echo "ERROR: Failed to create ./debug.keystore."
+            echo "ERROR: Failed to prepare ./debug.keystore."
             exit 1
           fi
           echo "Confirmed ./debug.keystore exists."

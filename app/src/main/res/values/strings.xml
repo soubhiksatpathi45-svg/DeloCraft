@@ -40,4 +40,6 @@
     <string name="updates_check_button">Check for Updates</string>
     <string name="updates_checking">Checking GitHub…</string>
     <string name="updates_subtitle">Checks GitHub Releases for newer DeloCraft APKs.</string>
+    <string name="updates_up_to_date_status">App is already up to date — no update available (%1$s)</string>
+    <string name="updates_up_to_date_snackbar">App is already up to date — no update available</string>
 </resources>
