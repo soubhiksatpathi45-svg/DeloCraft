@@ -218,17 +218,17 @@ class PdfRenderCache(
         @Suppress("DEPRECATION")
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                 clearAll()
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                 pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 4).coerceAtLeast(1))
                 thumbMemoryCache.trimToSize((thumbMemoryCache.maxSize() / 2).coerceAtLeast(1))
                 tryCloseActiveRendererIfIdle()
             }
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                 pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 2).coerceAtLeast(1))
                 tryCloseActiveRendererIfIdle()
             }
