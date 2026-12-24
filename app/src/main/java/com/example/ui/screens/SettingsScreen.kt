@@ -83,6 +83,7 @@ import com.example.engine.SocialLinkHelper
 import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.PaperWatermarkSection
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -323,6 +324,30 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    HorizontalDivider()
+
+                    // Paper Watermark Logo (100% Offline)
+                    Text(
+                        text = "Paper Watermark",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Upload your own logo to print a subtle watermark behind text and borders on exported PDFs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    PaperWatermarkSection(
+                        config = prefs.paperWatermark,
+                        watermarkEngine = container.paperWatermarkEngine,
+                        onConfigChange = { updated ->
+                            container.persistPaperWatermark(updated)
+                        },
+                        onError = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
 
                     HorizontalDivider()
 

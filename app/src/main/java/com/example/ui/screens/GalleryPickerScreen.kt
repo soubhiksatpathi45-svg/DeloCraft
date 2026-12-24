@@ -249,8 +249,8 @@ fun GalleryPickerScreen(
                         // Selected thumbnail strip (mirrors reference video 0:04)
                         AnimatedVisibility(
                             visible = orderedSelection.isNotEmpty(),
-                            enter = expandVertically(tween(200, easing = DeloMotion.AppleEase)) + fadeIn(tween(180)),
-                            exit = shrinkVertically(tween(160, easing = DeloMotion.AppleEase)) + fadeOut(tween(140))
+                            enter = expandVertically(tween(280, easing = DeloMotion.SilkEase)) + fadeIn(tween(240, easing = DeloMotion.SilkEase)),
+                            exit = shrinkVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeOut(tween(180, easing = DeloMotion.AppleEase))
                         ) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),

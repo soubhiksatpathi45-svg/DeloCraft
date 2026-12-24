@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.Xml
 import com.example.data.local.StorageHelper
+import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PdfDocument
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -44,6 +45,7 @@ class OfficeConversionEngine(
     private val storageHelper: StorageHelper,
     private val pdfEditorEngine: PdfEditorEngine,
     private val imageEngine: ImageProcessingEngine,
+    private val watermarkEngine: PaperWatermarkEngine? = null,
     private val performanceProfileProvider: () -> DevicePerformanceProfile = {
         DevicePerformanceProfile.detect(context)
     }
@@ -53,7 +55,8 @@ class OfficeConversionEngine(
 
     suspend fun docxToPdf(
         sourceUriOrPath: String,
-        outputBaseName: String
+        outputBaseName: String,
+        watermark: PaperWatermarkConfig = PaperWatermarkConfig()
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
             val localFile = storageHelper.materializeToTempFile(sourceUriOrPath, ".docx")
@@ -71,10 +74,19 @@ class OfficeConversionEngine(
                     val margin = 52f
                     val maxWidth = pageW - margin * 2f
 
+                    val watermarkXObject = if (watermark.isActive) {
+                        watermarkEngine?.createPdfWatermarkImage(document, watermark)
+                    } else {
+                        null
+                    }
                     var page = PDPage(PDRectangle.A4)
                     document.addPage(page)
                     pageCount = 1
-                    var cs: PDPageContentStream? = PDPageContentStream(document, page)
+                    var cs: PDPageContentStream? = PDPageContentStream(document, page).also { stream ->
+                        if (watermarkXObject != null && watermarkEngine != null && watermark.shouldApplyToPage(0)) {
+                            watermarkEngine.drawWatermarkLayer(stream, watermarkXObject, pageW, pageH, watermark)
+                        }
+                    }
                     var cursorY = pageH - margin
 
                     try {
@@ -98,8 +110,13 @@ class OfficeConversionEngine(
                                     cs = null
                                     page = PDPage(PDRectangle.A4)
                                     document.addPage(page)
+                                    val pageIdx = pageCount
                                     pageCount++
-                                    cs = PDPageContentStream(document, page)
+                                    cs = PDPageContentStream(document, page).also { stream ->
+                                        if (watermarkXObject != null && watermarkEngine != null && watermark.shouldApplyToPage(pageIdx)) {
+                                            watermarkEngine.drawWatermarkLayer(stream, watermarkXObject, pageW, pageH, watermark)
+                                        }
+                                    }
                                     cursorY = pageH - margin
                                 }
                                 val stream = cs ?: error("Content stream unavailable")
@@ -142,7 +159,8 @@ class OfficeConversionEngine(
 
     suspend fun pptToPdf(
         sourceUriOrPath: String,
-        outputBaseName: String
+        outputBaseName: String,
+        watermark: PaperWatermarkConfig = PaperWatermarkConfig()
     ): Result<GeneratedPdfResult> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
             val localFile = storageHelper.materializeToTempFile(sourceUriOrPath, ".pptx")
@@ -156,11 +174,19 @@ class OfficeConversionEngine(
                 val slideH = 540f
 
                 PDDocument(memSetting()).use { document ->
+                    val watermarkXObject = if (watermark.isActive) {
+                        watermarkEngine?.createPdfWatermarkImage(document, watermark)
+                    } else {
+                        null
+                    }
                     for ((idx, slideLines) in slides.withIndex()) {
                         currentCoroutineContext().ensureActive()
                         val page = PDPage(PDRectangle(slideW, slideH))
                         document.addPage(page)
                         PDPageContentStream(document, page).use { cs ->
+                            if (watermarkXObject != null && watermarkEngine != null && watermark.shouldApplyToPage(idx)) {
+                                watermarkEngine.drawWatermarkLayer(cs, watermarkXObject, slideW, slideH, watermark)
+                            }
                             // Subtle top accent bar
                             cs.setNonStrokingColor(30, 36, 43)
                             cs.addRect(0f, slideH - 46f, slideW, 46f)

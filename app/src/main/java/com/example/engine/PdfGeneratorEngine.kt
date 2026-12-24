@@ -14,6 +14,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import android.graphics.Color
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ data class GeneratedPdfResult(
 class PdfGeneratorEngine(
     private val imageEngine: ImageProcessingEngine,
     private val storageHelper: StorageHelper,
+    private val watermarkEngine: PaperWatermarkEngine? = null,
     private val performanceProfileProvider: () -> DevicePerformanceProfile = {
         DevicePerformanceProfile.fromMetrics(
             mode = com.example.domain.model.PerformanceMode.AUTO,
@@ -121,6 +123,31 @@ class PdfGeneratorEngine(
                 var actualPageCount = 0
 
                 PDDocument(memorySetting).use { document ->
+                val isDarkBg = config.pageBackground == PageBackgroundOption.DARK
+                val bgColorInt = Color.rgb(
+                    config.pageBackground.r,
+                    config.pageBackground.g,
+                    config.pageBackground.b
+                )
+                val styledWatermarkBitmap = if (config.watermark.isActive && watermarkEngine != null) {
+                    watermarkEngine.loadStyledWatermarkBitmap(
+                        config = config.watermark,
+                        invertGrayscaleForDarkPaper = isDarkBg
+                    )
+                } else {
+                    null
+                }
+                val watermarkXObject = if (styledWatermarkBitmap != null && watermarkEngine != null) {
+                    watermarkEngine.createFlatPdfWatermarkImage(
+                        document = document,
+                        styledLogo = styledWatermarkBitmap,
+                        config = config.watermark,
+                        backgroundColor = bgColorInt
+                    )
+                } else {
+                    null
+                }
+                try {
                 val totalImages = images.size
                 if (perSheet == 1) {
                     for ((index, item) in images.withIndex()) {
@@ -147,22 +174,15 @@ class PdfGeneratorEngine(
                             baseQuality
                         }
 
-                        val bitmap = imageEngine.processBitmapForExport(
+                        val rawBitmap = imageEngine.processBitmapForExport(
                             sourcePath = item.sourcePath,
                             editConfig = item.editConfig,
                             exportMaxLongEdge = effectiveMaxEdge,
-                            preferRgb565 = profile.isBudgetTier
+                            preferRgb565 = profile.isBudgetTier && styledWatermarkBitmap == null
                         ) ?: continue
 
-                        val (imgW, imgH, jpegBytes) = try {
-                            Triple(
-                                bitmap.width.toFloat().coerceAtLeast(1f),
-                                bitmap.height.toFloat().coerceAtLeast(1f),
-                                imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
-                            )
-                        } finally {
-                            if (!bitmap.isRecycled) bitmap.recycle()
-                        }
+                        val imgW = rawBitmap.width.toFloat().coerceAtLeast(1f)
+                        val imgH = rawBitmap.height.toFloat().coerceAtLeast(1f)
 
                         val (pageW, pageH) = resolvePageDimensions(
                             preset = config.pageSize,
@@ -172,13 +192,6 @@ class PdfGeneratorEngine(
                             imgW = imgW,
                             imgH = imgH
                         )
-
-                        val page = PDPage(PDRectangle(pageW, pageH))
-                        document.addPage(page)
-
-                        val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
-                            JPEGFactory.createFromStream(document, input)
-                        }
 
                         val requestedMargin = config.customMarginMm?.let {
                             it.coerceIn(0f, 45f) * MM_TO_PT
@@ -198,8 +211,52 @@ class PdfGeneratorEngine(
                         val drawX = margin + (availW - drawW) / 2f
                         val drawY = margin + footerReserve + (availH - drawH) / 2f
 
+                        val actualPageIndex = document.numberOfPages
+                        val applyWatermark = watermarkXObject != null &&
+                            styledWatermarkBitmap != null &&
+                            watermarkEngine != null &&
+                            config.watermark.shouldApplyToPage(actualPageIndex)
+
+                        val jpegBytes = try {
+                            val exportBitmap = if (applyWatermark && styledWatermarkBitmap != null && watermarkEngine != null) {
+                                watermarkEngine.compositeWatermarkOntoBitmap(
+                                    pageBitmap = rawBitmap,
+                                    styledLogo = styledWatermarkBitmap,
+                                    pageW = pageW,
+                                    pageH = pageH,
+                                    drawX = drawX,
+                                    drawYFromBottom = drawY,
+                                    drawW = drawW,
+                                    drawH = drawH,
+                                    config = config.watermark,
+                                    isDarkBackground = isDarkBg
+                                )
+                            } else {
+                                rawBitmap
+                            }
+                            try {
+                                imageEngine.compressBitmapToJpegBytes(exportBitmap, effectiveQuality)
+                            } finally {
+                                if (exportBitmap !== rawBitmap && !exportBitmap.isRecycled) {
+                                    exportBitmap.recycle()
+                                }
+                            }
+                        } finally {
+                            if (!rawBitmap.isRecycled) rawBitmap.recycle()
+                        }
+
+                        val page = PDPage(PDRectangle(pageW, pageH))
+                        document.addPage(page)
+
+                        val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
+                            JPEGFactory.createFromStream(document, input)
+                        }
+
                         PDPageContentStream(document, page).use { cs ->
                             drawBackgroundIfNeeded(cs, config, pageW, pageH)
+                            if (applyWatermark && watermarkXObject != null && watermarkEngine != null) {
+                                watermarkEngine.drawWatermarkLayer(cs, watermarkXObject, pageW, pageH, config.watermark)
+                            }
                             drawImageIntoRect(
                                 cs = cs,
                                 pdImage = pdImage,
@@ -214,7 +271,7 @@ class PdfGeneratorEngine(
                                 config = config
                             )
                             if (config.includePageNumbers) {
-                                drawFooterLabel(cs, "${index + 1} / $totalImages", pageW, margin, config)
+                                drawFooterLabel(cs, "${actualPageIndex + 1} / $totalImages", pageW, margin, config)
                             }
                         }
                     }
@@ -255,11 +312,13 @@ class PdfGeneratorEngine(
 
                     var processedCount = 0
                     val validChunks = chunks.withIndex()
-                    val renderedSheetIndices = mutableListOf<PDPage>()
+                    var sheetCount = 0
                     for ((_, chunk) in validChunks) {
                         currentCoroutineContext().ensureActive()
                         var page: PDPage? = null
                         var cs: PDPageContentStream? = null
+                        var sheetIndex = sheetCount
+                        var sheetAppliedWatermark = false
                         try {
                             for ((slotIdx, item) in chunk.withIndex()) {
                                 currentCoroutineContext().ensureActive()
@@ -287,37 +346,15 @@ class PdfGeneratorEngine(
                                     baseQuality
                                 }
 
-                                val bitmap = imageEngine.processBitmapForExport(
+                                val rawBitmap = imageEngine.processBitmapForExport(
                                     sourcePath = item.sourcePath,
                                     editConfig = item.editConfig,
                                     exportMaxLongEdge = effectiveMaxEdge,
-                                    preferRgb565 = profile.isBudgetTier
+                                    preferRgb565 = profile.isBudgetTier && styledWatermarkBitmap == null
                                 ) ?: continue
 
-                                val (imgW, imgH, jpegBytes) = try {
-                                    Triple(
-                                        bitmap.width.toFloat().coerceAtLeast(1f),
-                                        bitmap.height.toFloat().coerceAtLeast(1f),
-                                        imageEngine.compressBitmapToJpegBytes(bitmap, effectiveQuality)
-                                    )
-                                } finally {
-                                    if (!bitmap.isRecycled) bitmap.recycle()
-                                }
-
-                                if (page == null) {
-                                    val newPage = PDPage(PDRectangle(sheetW, sheetH))
-                                    document.addPage(newPage)
-                                    renderedSheetIndices.add(newPage)
-                                    val newStream = PDPageContentStream(document, newPage)
-                                    page = newPage
-                                    cs = newStream
-                                    drawBackgroundIfNeeded(newStream, config, sheetW, sheetH)
-                                }
-                                val activeStream = cs ?: continue
-
-                                val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
-                                    JPEGFactory.createFromStream(document, input)
-                                }
+                                val imgW = rawBitmap.width.toFloat().coerceAtLeast(1f)
+                                val imgH = rawBitmap.height.toFloat().coerceAtLeast(1f)
 
                                 val (col, rowFromTop) = when (config.sheetOrder) {
                                     com.example.domain.model.SheetOrderOption.HORIZONTAL -> (slotIdx % cols) to (slotIdx / cols)
@@ -334,6 +371,66 @@ class PdfGeneratorEngine(
                                 val drawH = imgH * scale
                                 val drawX = cellX + (cellW - drawW) / 2f
                                 val drawY = cellY + (cellH - drawH) / 2f
+
+                                if (page == null) {
+                                    val newPage = PDPage(PDRectangle(sheetW, sheetH))
+                                    document.addPage(newPage)
+                                    sheetIndex = sheetCount
+                                    sheetCount++
+                                    sheetAppliedWatermark = watermarkXObject != null &&
+                                        styledWatermarkBitmap != null &&
+                                        watermarkEngine != null &&
+                                        config.watermark.shouldApplyToPage(sheetIndex)
+                                    val newStream = PDPageContentStream(document, newPage)
+                                    page = newPage
+                                    cs = newStream
+                                    drawBackgroundIfNeeded(newStream, config, sheetW, sheetH)
+                                    if (sheetAppliedWatermark && watermarkXObject != null && watermarkEngine != null) {
+                                        watermarkEngine.drawWatermarkLayer(
+                                            newStream,
+                                            watermarkXObject,
+                                            sheetW,
+                                            sheetH,
+                                            config.watermark
+                                        )
+                                    }
+                                }
+                                val activeStream = cs ?: run {
+                                    if (!rawBitmap.isRecycled) rawBitmap.recycle()
+                                    continue
+                                }
+
+                                val jpegBytes = try {
+                                    val exportBitmap = if (sheetAppliedWatermark && styledWatermarkBitmap != null && watermarkEngine != null) {
+                                        watermarkEngine.compositeWatermarkOntoBitmap(
+                                            pageBitmap = rawBitmap,
+                                            styledLogo = styledWatermarkBitmap,
+                                            pageW = sheetW,
+                                            pageH = sheetH,
+                                            drawX = drawX,
+                                            drawYFromBottom = drawY,
+                                            drawW = drawW,
+                                            drawH = drawH,
+                                            config = config.watermark,
+                                            isDarkBackground = isDarkBg
+                                        )
+                                    } else {
+                                        rawBitmap
+                                    }
+                                    try {
+                                        imageEngine.compressBitmapToJpegBytes(exportBitmap, effectiveQuality)
+                                    } finally {
+                                        if (exportBitmap !== rawBitmap && !exportBitmap.isRecycled) {
+                                            exportBitmap.recycle()
+                                        }
+                                    }
+                                } finally {
+                                    if (!rawBitmap.isRecycled) rawBitmap.recycle()
+                                }
+
+                                val pdImage = ByteArrayInputStream(jpegBytes).use { input ->
+                                    JPEGFactory.createFromStream(document, input)
+                                }
 
                                 drawImageIntoRect(
                                     cs = activeStream,
@@ -354,7 +451,7 @@ class PdfGeneratorEngine(
                             if (activeStream != null && config.includePageNumbers) {
                                 drawFooterLabel(
                                     activeStream,
-                                    "Sheet ${renderedSheetIndices.size} / $totalSheets",
+                                    "Sheet $sheetCount / $totalSheets",
                                     sheetW,
                                     margin,
                                     config
@@ -368,6 +465,11 @@ class PdfGeneratorEngine(
 
                 require(document.numberOfPages > 0) { "Failed to decode any valid image pages." }
                 actualPageCount = document.numberOfPages
+                } finally {
+                    if (styledWatermarkBitmap != null && !styledWatermarkBitmap.isRecycled) {
+                        styledWatermarkBitmap.recycle()
+                    }
+                }
 
                 val pwd = config.password?.takeIf { it.isNotEmpty() }
                 if (pwd != null) {

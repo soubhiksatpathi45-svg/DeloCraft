@@ -17,6 +17,7 @@ import com.example.domain.model.PerformanceMode
 import com.example.engine.DevicePerformanceProfile
 import com.example.engine.ImageProcessingEngine
 import com.example.engine.OfficeConversionEngine
+import com.example.engine.PaperWatermarkEngine
 import com.example.engine.PdfEditorEngine
 import com.example.engine.PdfGeneratorEngine
 import com.example.engine.PdfRenderCache
@@ -48,16 +49,26 @@ class AppContainer(private val application: Application) {
         storageHelper = storageHelper
     )
     val imageEngine = ImageProcessingEngine(application)
-    val pdfGeneratorEngine = PdfGeneratorEngine(imageEngine, storageHelper) { performanceProfile }
+    val paperWatermarkEngine = PaperWatermarkEngine(application, storageHelper)
+    val pdfGeneratorEngine = PdfGeneratorEngine(imageEngine, storageHelper, paperWatermarkEngine) { performanceProfile }
     val pdfEditorEngine = PdfEditorEngine(application, storageHelper, imageEngine) { performanceProfile }
     val officeConversionEngine = OfficeConversionEngine(
         application,
         storageHelper,
         pdfEditorEngine,
-        imageEngine
+        imageEngine,
+        paperWatermarkEngine
     ) { performanceProfile }
     val pdfRenderCache = PdfRenderCache(application, performanceProfile)
     val shareAndPrintHelper = ShareAndPrintHelper(application, storageHelper)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun persistPaperWatermark(config: com.example.domain.model.PaperWatermarkConfig) {
+        val clean = config.sanitized()
+        appScope.launch {
+            runCatching { preferencesRepository.updatePaperWatermark(clean) }
+        }
+    }
 
     fun applyPerformanceMode(mode: PerformanceMode) {
         val updated = DevicePerformanceProfile.detect(application, mode)

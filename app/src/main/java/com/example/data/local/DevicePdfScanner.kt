@@ -215,7 +215,14 @@ class DevicePdfScanner(
                     val isDelo = relPath.contains("DeloCraft", ignoreCase = true) ||
                         canonicalPath.contains("/DeloCraft/", ignoreCase = true)
 
-                    val modMs = if (modSec > 0) modSec * 1000L else System.currentTimeMillis()
+                    val existingMeta = knownMetadata[canonicalPath]
+                        ?: knownMetadata[contentUri.toString()]
+                    val modMs = when {
+                        modSec > 0 -> modSec * 1000L
+                        addedSec > 0 -> addedSec * 1000L
+                        existingMeta != null -> existingMeta.modifiedAt
+                        else -> 0L
+                    }
                     val safeSize = size.coerceAtLeast(0L)
                     val result = resolveMetaOrInspect(
                         canonicalPath, safeSize, modMs, contentUri, dataPath, knownMetadata

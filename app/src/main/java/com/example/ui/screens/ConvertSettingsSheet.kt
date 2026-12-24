@@ -8,7 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BorderOuter
+import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Description
@@ -78,6 +82,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,13 +114,17 @@ import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageOrientationOption
 import com.example.domain.model.PageSizePreset
 import com.example.domain.model.PagesPerSheetPreset
+import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ScalingOption
 import com.example.domain.model.SheetOrderOption
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.PaperWatermarkSection
+import com.example.ui.components.formatWatermarkSummary
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSapphireInk
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -125,7 +134,8 @@ private const val MM_TO_PT = 72f / 25.4f
 
 private enum class ConvertSheetView {
     MAIN,
-    COMPRESSION
+    COMPRESSION,
+    WATERMARK
 }
 
 private fun compressionDisplayTitle(tier: CompressionTier): String = when (tier) {
@@ -192,6 +202,26 @@ fun ConvertSettingsSheet(
     var confirmPassword by remember { mutableStateOf(savedDraftConfig?.password ?: "") }
     var passwordVisible by remember { mutableStateOf(false) }
 
+    var paperWatermark by remember {
+        mutableStateOf(savedDraftConfig?.watermark ?: PaperWatermarkConfig())
+    }
+    var watermarkEditedInSession by remember { mutableStateOf(false) }
+    var watermarkError by remember { mutableStateOf<String?>(null) }
+
+    val watermarkLogoReadable by androidx.compose.runtime.produceState(
+        initialValue = true,
+        key1 = paperWatermark.logoPath
+    ) {
+        val path = paperWatermark.logoPath
+        value = if (path.isNullOrBlank()) {
+            true
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                container.paperWatermarkEngine.isLogoFileReadable(path)
+            }
+        }
+    }
+
     var activeView by remember { mutableStateOf(ConvertSheetView.MAIN) }
     var showPreviewAndAdvanced by remember { mutableStateOf(false) }
     var showPageSizeDialog by remember { mutableStateOf(false) }
@@ -203,13 +233,17 @@ fun ConvertSettingsSheet(
     val expectedOutputSheets = ((images.size.coerceAtLeast(1) + perSheetCount - 1) / perSheetCount).coerceAtLeast(1)
 
     LaunchedEffect(Unit) {
+        val prefs = workspaceViewModel.getDefaultPreferences()
         if (savedDraftConfig == null) {
-            val prefs = workspaceViewModel.getDefaultPreferences()
             compressionTier = prefs.defaultCompression
             jpegQuality = prefs.defaultCompression.jpegQuality
             pageSize = prefs.defaultPageSize
             margin = prefs.defaultMargin
             marginMm = prefs.defaultMargin.marginPt / MM_TO_PT
+        }
+        // Hydrate saved logo & watermark settings only if user hasn't edited them in this session
+        if (!watermarkEditedInSession) {
+            paperWatermark = prefs.paperWatermark
         }
         workspaceViewModel.refreshSizeEstimate(compressionTier, jpegQuality, reduceSizeFurther)
     }
@@ -244,7 +278,8 @@ fun ConvertSettingsSheet(
             sheetCustomRows = sheetCustomRows,
             sheetOrder = sheetOrder,
             cellGapMm = cellGapMm,
-            password = if (protectWithPassword) password else null
+            password = if (protectWithPassword) password else null,
+            watermark = paperWatermark
         )
     }
 
@@ -268,8 +303,13 @@ fun ConvertSettingsSheet(
             AnimatedContent(
                 targetState = activeView,
                 transitionSpec = {
-                    fadeIn(tween(180, easing = DeloMotion.AppleEase))
-                        .togetherWith(fadeOut(tween(140, easing = DeloMotion.AppleEase)))
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val dir = if (forward) 1 else -1
+                    (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
+                        slideInHorizontally(tween(320, easing = DeloMotion.SilkEase)) { dir * it / 5 } +
+                        scaleIn(tween(300, easing = DeloMotion.SilkEase), initialScale = 0.97f)) togetherWith
+                        (fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
+                            slideOutHorizontally(tween(260, easing = DeloMotion.SilkEase)) { -dir * it / 6 })
                 },
                 label = "convert_sheet_view",
                 modifier = Modifier
@@ -524,6 +564,25 @@ fun ConvertSettingsSheet(
                                         subtitle = orientation.label,
                                         onClick = { showOrientationDialog = true },
                                         testTag = "convert_row_orientation"
+                                    )
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+
+                                    // Paper Watermark chevron row
+                                    val watermarkSubtitle = if (!paperWatermark.logoPath.isNullOrBlank() && !watermarkLogoReadable) {
+                                        "Logo missing — tap to re-upload"
+                                    } else {
+                                        formatWatermarkSummary(paperWatermark)
+                                    }
+                                    ConvertSheetChevronRow(
+                                        icon = Icons.Filled.BrandingWatermark,
+                                        title = "Paper Watermark",
+                                        subtitle = watermarkSubtitle,
+                                        onClick = { activeView = ConvertSheetView.WATERMARK },
+                                        testTag = "convert_row_watermark"
                                     )
                                 }
                             }
@@ -1000,6 +1059,75 @@ fun ConvertSettingsSheet(
                             ) {
                                 Text(
                                     text = "OK",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    ConvertSheetView.WATERMARK -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { activeView = ConvertSheetView.MAIN }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to convert settings"
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Paper Watermark",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            PaperWatermarkSection(
+                                config = paperWatermark,
+                                watermarkEngine = container.paperWatermarkEngine,
+                                onConfigChange = { updated ->
+                                    watermarkEditedInSession = true
+                                    paperWatermark = updated
+                                    watermarkError = null
+                                    container.persistPaperWatermark(updated)
+                                },
+                                onError = { msg -> watermarkError = msg }
+                            )
+
+                            watermarkError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Button(
+                                onClick = { activeView = ConvertSheetView.MAIN },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("watermark_done_button")
+                            ) {
+                                Text(
+                                    text = "DONE",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )

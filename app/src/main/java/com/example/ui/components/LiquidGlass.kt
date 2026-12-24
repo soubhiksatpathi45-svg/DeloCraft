@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -558,8 +560,27 @@ fun LiquidGlassBottomBar(
     }
     val topRim = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFCBD5E1)
     val orbInteraction = remember { MutableInteractionSource() }
+    val orbPressed by orbInteraction.collectIsPressedAsState()
     val orbHovered by orbInteraction.collectIsHoveredAsState()
     var orbFocused by remember { mutableStateOf(false) }
+    val orbScale by animateFloatAsState(
+        targetValue = when {
+            orbPressed -> 0.89f
+            orbFocused || orbHovered -> 1.06f
+            else -> 1f
+        },
+        animationSpec = DeloMotion.pressSpring(),
+        label = "create_orb_scale"
+    )
+    val orbIconRotation by animateFloatAsState(
+        targetValue = when {
+            orbPressed -> 45f
+            orbFocused || orbHovered -> 90f
+            else -> 0f
+        },
+        animationSpec = DeloMotion.snappySpring(),
+        label = "create_orb_rotate"
+    )
 
     Box(
         modifier = modifier
@@ -610,6 +631,10 @@ fun LiquidGlassBottomBar(
         Box(
             modifier = Modifier
                 .offset(y = (-22).dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                }
                 .size(60.dp)
                 .shadow(
                     elevation = 14.dp,
@@ -651,7 +676,9 @@ fun LiquidGlassBottomBar(
                 imageVector = Icons.Filled.Add,
                 contentDescription = "Create PDF",
                 tint = Color.White,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier
+                    .size(30.dp)
+                    .graphicsLayer { rotationZ = orbIconRotation }
             )
         }
     }
@@ -803,16 +830,34 @@ private fun RailNavItem(
 ) {
     val isDark = LocalDeloDarkTheme.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
 
     val activeColor = if (isDark) DeloSapphireLight else DeloSapphireInk
-    val tint = if (selected || focused) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
-    val bg = when {
-        selected -> activeColor.copy(alpha = if (isDark) 0.22f else 0.11f)
-        focused || hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
+    val tint by animateColorAsState(
+        targetValue = if (selected || focused) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(260, easing = DeloMotion.SilkEase),
+        label = "rail_tint"
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> activeColor.copy(alpha = if (isDark) 0.22f else 0.11f)
+            focused || hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(260, easing = DeloMotion.SilkEase),
+        label = "rail_bg"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.88f
+            selected -> 1.08f
+            else -> 1f
+        },
+        animationSpec = DeloMotion.pressSpring(),
+        label = "rail_icon_scale"
+    )
 
     Column(
         modifier = Modifier
@@ -841,7 +886,12 @@ private fun RailNavItem(
             imageVector = if (selected) selectedIcon else unselectedIcon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
@@ -866,12 +916,31 @@ private fun BottomNavTabItem(
 ) {
     val isDark = LocalDeloDarkTheme.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
 
     val activeColor = if (isDark) DeloSapphireLight else DeloSapphireInk
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val tint = if (selected || focused) activeColor else inactiveColor
+    val tint by animateColorAsState(
+        targetValue = if (selected || focused) activeColor else inactiveColor,
+        animationSpec = tween(260, easing = DeloMotion.SilkEase),
+        label = "bottom_tab_tint"
+    )
+    val pillProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = DeloMotion.snappySpring(),
+        label = "bottom_tab_pill"
+    )
+    val tabScale by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.90f
+            selected -> 1.06f
+            else -> 1f
+        },
+        animationSpec = DeloMotion.pressSpring(),
+        label = "bottom_tab_scale"
+    )
 
     Column(
         modifier = modifier
@@ -897,12 +966,37 @@ private fun BottomNavTabItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(56.dp)
+                .height(30.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = pillProgress
+                        scaleX = 0.60f + 0.40f * pillProgress
+                        scaleY = 0.85f + 0.15f * pillProgress
+                    }
+                    .background(
+                        color = activeColor.copy(alpha = if (isDark) 0.20f else 0.12f),
+                        shape = RoundedCornerShape(15.dp)
+                    )
+            )
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        scaleX = tabScale
+                        scaleY = tabScale
+                    }
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,

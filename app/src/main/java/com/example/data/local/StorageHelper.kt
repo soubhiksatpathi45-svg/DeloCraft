@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileInputStream
@@ -26,6 +27,9 @@ class StorageHelper(private val context: Context) {
 
     val signaturesDir: File
         get() = File(context.filesDir, "signatures").apply { mkdirs() }
+
+    val watermarkDir: File
+        get() = File(context.filesDir, "watermark").apply { mkdirs() }
 
     val internalCreatedDir: File
         get() = File(context.filesDir, "DeloCraft").apply { mkdirs() }
@@ -255,8 +259,21 @@ class StorageHelper(private val context: Context) {
         return File.createTempFile(prefix, suffix, tempDir)
     }
 
+    private fun queryContentSizeBytes(uri: Uri): Long {
+        if (uri.scheme != "content") {
+            return uri.path?.let { runCatching { File(it).length() }.getOrDefault(-1L) } ?: -1L
+        }
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+            } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
     /**
      * Copies any content:// URI or file path into a local readable temp file for PDFBox/PdfRenderer.
+     * Refuses to materialize sources that exceed available local storage to prevent ENOSPC crashes.
      */
     fun materializeToTempFile(pathOrUri: String, suffix: String = ".pdf"): File? {
         if (!pathOrUri.startsWith("content://") && !pathOrUri.startsWith("file://")) {
@@ -268,11 +285,15 @@ class StorageHelper(private val context: Context) {
         } else {
             Uri.fromFile(File(pathOrUri))
         }
+        val knownSize = queryContentSizeBytes(uri)
+        if (knownSize > 0L && !hasSufficientStorage(knownSize)) {
+            return null
+        }
         val out = createTempFile("mat_", suffix)
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(out).use { output ->
-                    input.copyTo(output)
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
             }
             if (out.exists() && out.length() > 0) out else {
@@ -424,15 +445,17 @@ class StorageHelper(private val context: Context) {
     }
 
     fun hasSufficientStorage(estimatedBytes: Long): Boolean {
+        if (estimatedBytes < 0L) return false
+        val reserve = 10L * 1024L * 1024L
         val free = context.filesDir.usableSpace
-        return free > (estimatedBytes + 10L * 1024L * 1024L)
+        return free > reserve && (free - reserve) > estimatedBytes
     }
 
     companion object {
         fun formatFileSize(bytes: Long): String {
             if (bytes <= 0) return "0 B"
-            val units = arrayOf("B", "KB", "MB", "GB")
-            val digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt().coerceIn(0, 3)
+            val units = arrayOf("B", "KB", "MB", "GB", "TB")
+            val digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
             val value = bytes / 1024.0.pow(digitGroups.toDouble())
             return if (digitGroups == 0) {
                 "$bytes B"

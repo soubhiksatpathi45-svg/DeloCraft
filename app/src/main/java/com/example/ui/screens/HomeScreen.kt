@@ -5,10 +5,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -108,11 +116,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -152,7 +168,168 @@ import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalReducedGlassEffects
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
+
+private val AppleRowPlacementSpring = spring<IntOffset>(
+    dampingRatio = 0.78f,
+    stiffness = 320f
+)
+private val AppleRowFadeInSpec = tween<Float>(durationMillis = 280, easing = DeloMotion.SilkEase)
+private val AppleRowFadeOutSpec = tween<Float>(durationMillis = 200, easing = DeloMotion.AppleEase)
+private val GridCardShape = RoundedCornerShape(16.dp)
+
+@Composable
+private fun rememberScrollSettleAwaiter(isScrollInProgress: () -> Boolean): suspend () -> Unit {
+    val settledFlow = remember { MutableStateFlow(!isScrollInProgress()) }
+    LaunchedEffect(isScrollInProgress) {
+        snapshotFlow { isScrollInProgress() }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    settledFlow.value = false
+                } else {
+                    delay(90L)
+                    settledFlow.value = true
+                }
+            }
+    }
+    return remember(settledFlow) {
+        suspend {
+            if (!settledFlow.value) {
+                settledFlow.first { it }
+            }
+        }
+    }
+}
+
+private fun Modifier.appleScrollEdgeEffect(
+    listState: LazyListState,
+    itemKey: Any,
+    reducedEffects: Boolean
+): Modifier {
+    if (reducedEffects) return this
+    return this.graphicsLayer {
+        val layoutInfo = listState.layoutInfo
+        val vpStart = layoutInfo.viewportStartOffset.toFloat()
+        val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+        val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
+        val items = layoutInfo.visibleItemsInfo
+        var matchedTop = Float.NaN
+        var matchedHeight = 0f
+        for (i in items.indices) {
+            val info = items[i]
+            if (info.key == itemKey) {
+                matchedTop = info.offset.toFloat()
+                matchedHeight = info.size.toFloat()
+                break
+            }
+        }
+        if (matchedTop.isNaN() || matchedHeight <= 0f) {
+            scaleX = 1f
+            scaleY = 1f
+            alpha = 1f
+            translationY = 0f
+            return@graphicsLayer
+        }
+        val matchedBottom = matchedTop + matchedHeight
+        val bottomBand = (vpHeight * 0.14f).coerceAtLeast(1f)
+        val topBand = (vpHeight * 0.10f).coerceAtLeast(1f)
+        val bottomOverlap = vpEnd - matchedTop
+        val topOverlap = matchedBottom - vpStart
+
+        when {
+            bottomOverlap < bottomBand -> {
+                val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
+                val eased = raw * raw * (3f - 2f * raw)
+                val s = 0.945f + (1f - 0.945f) * eased
+                scaleX = s
+                scaleY = s
+                alpha = 0.68f + (1f - 0.68f) * eased
+                translationY = (1f - eased) * 20f * density
+            }
+            topOverlap < topBand -> {
+                val raw = (topOverlap / topBand).coerceIn(0f, 1f)
+                val eased = raw * raw * (3f - 2f * raw)
+                val s = 0.96f + (1f - 0.96f) * eased
+                scaleX = s
+                scaleY = s
+                alpha = 0.72f + (1f - 0.72f) * eased
+                translationY = -(1f - eased) * 8f * density
+            }
+            else -> {
+                scaleX = 1f
+                scaleY = 1f
+                alpha = 1f
+                translationY = 0f
+            }
+        }
+    }
+}
+
+private fun Modifier.appleScrollEdgeEffect(
+    gridState: LazyGridState,
+    itemKey: Any,
+    reducedEffects: Boolean
+): Modifier {
+    if (reducedEffects) return this
+    return this.graphicsLayer {
+        val layoutInfo = gridState.layoutInfo
+        val vpStart = layoutInfo.viewportStartOffset.toFloat()
+        val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+        val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
+        val items = layoutInfo.visibleItemsInfo
+        var matchedTop = Float.NaN
+        var matchedHeight = 0f
+        for (i in items.indices) {
+            val info = items[i]
+            if (info.key == itemKey) {
+                matchedTop = info.offset.y.toFloat()
+                matchedHeight = info.size.height.toFloat()
+                break
+            }
+        }
+        if (matchedTop.isNaN() || matchedHeight <= 0f) {
+            scaleX = 1f
+            scaleY = 1f
+            alpha = 1f
+            translationY = 0f
+            return@graphicsLayer
+        }
+        val matchedBottom = matchedTop + matchedHeight
+        val bottomBand = (vpHeight * 0.14f).coerceAtLeast(1f)
+        val topBand = (vpHeight * 0.10f).coerceAtLeast(1f)
+        val bottomOverlap = vpEnd - matchedTop
+        val topOverlap = matchedBottom - vpStart
+
+        when {
+            bottomOverlap < bottomBand -> {
+                val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
+                val eased = raw * raw * (3f - 2f * raw)
+                val s = 0.945f + (1f - 0.945f) * eased
+                scaleX = s
+                scaleY = s
+                alpha = 0.68f + (1f - 0.68f) * eased
+                translationY = (1f - eased) * 20f * density
+            }
+            topOverlap < topBand -> {
+                val raw = (topOverlap / topBand).coerceIn(0f, 1f)
+                val eased = raw * raw * (3f - 2f * raw)
+                val s = 0.96f + (1f - 0.96f) * eased
+                scaleX = s
+                scaleY = s
+                alpha = 0.72f + (1f - 0.72f) * eased
+                translationY = -(1f - eased) * 8f * density
+            }
+            else -> {
+                scaleX = 1f
+                scaleY = 1f
+                alpha = 1f
+                translationY = 0f
+            }
+        }
+    }
+}
 
 private val HomeQuickTools = listOf(
     DeloToolId.IMAGE_TO_PDF,
@@ -205,6 +382,7 @@ fun HomeScreen(
     var detailsTarget by remember { mutableStateOf<PdfDocument?>(null) }
     var deleteTargets by remember { mutableStateOf<List<PdfDocument>>(emptyList()) }
     var showMergeDialog by remember { mutableStateOf(false) }
+    var hasPlayedToolsEntrance by remember { mutableStateOf(false) }
 
     val toolController = rememberToolActionController(
         container = container,
@@ -501,9 +679,37 @@ fun HomeScreen(
                             )
                             .fillMaxSize()
                     ) {
-                        if (uiState.isSyncing) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        // Fixed-height slot prevents list jumping when background sync toggles.
+                        Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+                            if (uiState.isSyncing) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxSize())
+                            }
                         }
+                        // Subtle Apple-style scroll-linked hairline divider under header chrome.
+                        val activeHairlineDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.75.dp)
+                                .graphicsLayer {
+                                    val scrolled = when (currentSection) {
+                                        BottomSection.HOME -> if (adaptive.pdfListColumns > 1) {
+                                            homeGridState.firstVisibleItemIndex > 0 || homeGridState.firstVisibleItemScrollOffset > 8
+                                        } else {
+                                            homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 8
+                                        }
+                                        BottomSection.FILES -> if (uiState.isGridView) {
+                                            filesCardGridState.firstVisibleItemIndex > 0 || filesCardGridState.firstVisibleItemScrollOffset > 8
+                                        } else if (adaptive.pdfListColumns > 1) {
+                                            filesGridState.firstVisibleItemIndex > 0 || filesGridState.firstVisibleItemScrollOffset > 8
+                                        } else {
+                                            filesListState.firstVisibleItemIndex > 0 || filesListState.firstVisibleItemScrollOffset > 8
+                                        }
+                                    }
+                                    alpha = if (scrolled) 1f else 0f
+                                }
+                                .background(activeHairlineDividerColor)
+                        )
 
                 // Expandable Search Bar + Recent Search Chips
                 AnimatedVisibility(
@@ -565,14 +771,23 @@ fun HomeScreen(
                 AnimatedContent(
                     targetState = currentSection,
                     transitionSpec = {
-                        fadeIn(DeloMotion.smoothTween(210)) togetherWith fadeOut(DeloMotion.smoothTween(150))
+                        val movingToFiles = targetState == BottomSection.FILES
+                        val dir = if (movingToFiles) 1 else -1
+                        (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
+                            slideInHorizontally(tween(340, easing = DeloMotion.SilkEase)) { dir * it / 5 } +
+                            scaleIn(tween(340, easing = DeloMotion.SilkEase), initialScale = 0.965f)) togetherWith
+                            (fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
+                                slideOutHorizontally(tween(300, easing = DeloMotion.SilkEase)) { -dir * it / 6 } +
+                                scaleOut(tween(260, easing = DeloMotion.AppleEase), targetScale = 0.965f))
                     },
                     label = "home_section_switch"
                 ) { section ->
                 if (section == BottomSection.HOME) {
                     val bottomPadding = if (adaptive.useNavigationRail) 32.dp else 110.dp
+                    val reducedEffects = prefs.performanceMode == com.example.domain.model.PerformanceMode.LITE
                     if (adaptive.pdfListColumns > 1) {
                         val isHomeGridScrolling = remember(homeGridState) { { homeGridState.isScrollInProgress } }
+                        val waitHomeGridSettle = rememberScrollSettleAwaiter(isHomeGridScrolling)
                         LazyVerticalGrid(
                             state = homeGridState,
                             columns = GridCells.Fixed(adaptive.pdfListColumns),
@@ -607,6 +822,8 @@ fun HomeScreen(
                                 HomeQuickToolsGrid(
                                     columns = adaptive.quickActionColumns,
                                     onSelectTool = toolController.launchTool,
+                                    playEntrance = !hasPlayedToolsEntrance,
+                                    onEntrancePlayed = { hasPlayedToolsEntrance = true },
                                     modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                                 )
                             }
@@ -653,6 +870,14 @@ fun HomeScreen(
                                         isSelected = row.doc.id in uiState.selectedIds,
                                         renderCache = container.pdfRenderCache,
                                         isScrollInProgress = isHomeGridScrolling,
+                                        waitForScrollSettle = waitHomeGridSettle,
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = AppleRowFadeInSpec,
+                                                placementSpec = AppleRowPlacementSpring,
+                                                fadeOutSpec = AppleRowFadeOutSpec
+                                            )
+                                            .appleScrollEdgeEffect(homeGridState, row.doc.id, reducedEffects),
                                         onRowClick = onRowClick,
                                         onRowLongClick = onRowLongClick,
                                         onRowToggleFavorite = onRowToggleFavorite,
@@ -664,6 +889,7 @@ fun HomeScreen(
                         }
                     } else {
                         val isHomeListScrolling = remember(homeListState) { { homeListState.isScrollInProgress } }
+                        val waitHomeListSettle = rememberScrollSettleAwaiter(isHomeListScrolling)
                         LazyColumn(
                             state = homeListState,
                             contentPadding = PaddingValues(
@@ -688,6 +914,8 @@ fun HomeScreen(
                                 HomeQuickToolsGrid(
                                     columns = adaptive.quickActionColumns,
                                     onSelectTool = toolController.launchTool,
+                                    playEntrance = !hasPlayedToolsEntrance,
+                                    onEntrancePlayed = { hasPlayedToolsEntrance = true },
                                     modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                                 )
                             }
@@ -726,6 +954,14 @@ fun HomeScreen(
                                         isSelected = row.doc.id in uiState.selectedIds,
                                         renderCache = container.pdfRenderCache,
                                         isScrollInProgress = isHomeListScrolling,
+                                        waitForScrollSettle = waitHomeListSettle,
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = AppleRowFadeInSpec,
+                                                placementSpec = AppleRowPlacementSpring,
+                                                fadeOutSpec = AppleRowFadeOutSpec
+                                            )
+                                            .appleScrollEdgeEffect(homeListState, row.doc.id, reducedEffects),
                                         onRowClick = onRowClick,
                                         onRowLongClick = onRowLongClick,
                                         onRowToggleFavorite = onRowToggleFavorite,
@@ -807,7 +1043,10 @@ fun HomeScreen(
                         AnimatedContent(
                             targetState = (docs.isEmpty() || !uiState.isGridView),
                             transitionSpec = {
-                                fadeIn(DeloMotion.smoothTween(200)) togetherWith fadeOut(DeloMotion.smoothTween(140))
+                                (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
+                                    scaleIn(tween(300, easing = DeloMotion.SilkEase), initialScale = 0.955f)) togetherWith
+                                    (fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
+                                        scaleOut(tween(220, easing = DeloMotion.AppleEase), targetScale = 0.965f))
                             },
                             label = "files_view_mode"
                         ) { useListView ->
@@ -825,11 +1064,14 @@ fun HomeScreen(
                                     onRowLongClick = onRowLongClick,
                                     onRowToggleFavorite = onRowToggleFavorite,
                                     onRowShare = onRowShare,
-                                    onRowMoreClick = onRowMoreClick
+                                    onRowMoreClick = onRowMoreClick,
+                                    disableEdgeMotion = prefs.performanceMode == com.example.domain.model.PerformanceMode.LITE
                                 )
                             } else {
                                 val cols = adaptive.pdfGridColumns
+                                val reducedEffects = prefs.performanceMode == com.example.domain.model.PerformanceMode.LITE
                                 val isGridScrolling = remember(filesCardGridState) { { filesCardGridState.isScrollInProgress } }
+                                val waitGridSettle = rememberScrollSettleAwaiter(isGridScrolling)
                                 LazyVerticalGrid(
                                     state = filesCardGridState,
                                     columns = GridCells.Fixed(cols),
@@ -855,6 +1097,14 @@ fun HomeScreen(
                                             isSelected = row.doc.id in uiState.selectedIds,
                                             renderCache = container.pdfRenderCache,
                                             isScrollInProgress = isGridScrolling,
+                                            waitForScrollSettle = waitGridSettle,
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = AppleRowFadeInSpec,
+                                                    placementSpec = AppleRowPlacementSpring,
+                                                    fadeOutSpec = AppleRowFadeOutSpec
+                                                )
+                                                .appleScrollEdgeEffect(filesCardGridState, row.doc.id, reducedEffects),
                                             onRowClick = onRowClick,
                                             onRowLongClick = onRowLongClick,
                                             onRowMoreClick = onRowMoreClick
@@ -1076,23 +1326,45 @@ fun HomeScreen(
 private fun HomeQuickToolsGrid(
     columns: Int,
     onSelectTool: (DeloToolId) -> Unit,
+    playEntrance: Boolean = false,
+    onEntrancePlayed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val rows = HomeQuickTools.chunked(columns.coerceAtLeast(1))
+    val entranceProgress = remember { Animatable(if (playEntrance) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (playEntrance && entranceProgress.value < 1f) {
+            onEntrancePlayed()
+            entranceProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = DeloMotion.SilkEase)
+            )
+        }
+    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        rows.forEach { rowItems ->
+        rows.forEachIndexed { rowIndex, rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                rowItems.forEach { tool ->
+                rowItems.forEachIndexed { colIndex, tool ->
+                    val stagger = ((rowIndex * columns + colIndex) * 0.055f).coerceAtMost(0.45f)
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 2.dp),
+                            .padding(horizontal = 2.dp)
+                            .graphicsLayer {
+                                val p = ((entranceProgress.value - stagger) / (1f - stagger)).coerceIn(0f, 1f)
+                                val eased = p * p * (3f - 2f * p)
+                                alpha = eased
+                                val s = 0.88f + 0.12f * eased
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - eased) * 16f * density
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         LiquidGlassCircleWell(
@@ -1257,6 +1529,8 @@ private fun BoundPdfListItemCard(
     isSelected: Boolean,
     renderCache: com.example.engine.PdfRenderCache,
     isScrollInProgress: () -> Boolean,
+    waitForScrollSettle: (suspend () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onRowClick: (PdfDocument) -> Unit,
     onRowLongClick: (PdfDocument) -> Unit,
     onRowToggleFavorite: (PdfDocument) -> Unit,
@@ -1279,6 +1553,8 @@ private fun BoundPdfListItemCard(
         metaText = row.metaText,
         pageBadgeText = row.pageBadgeText,
         isScrollInProgress = isScrollInProgress,
+        waitForScrollSettle = waitForScrollSettle,
+        modifier = modifier,
         onClick = onClick,
         onLongClick = onLongClick,
         onToggleFavorite = onToggleFavorite,
@@ -1295,6 +1571,8 @@ private fun BoundPdfGridItemCard(
     isSelected: Boolean,
     renderCache: com.example.engine.PdfRenderCache,
     isScrollInProgress: () -> Boolean,
+    waitForScrollSettle: (suspend () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onRowClick: (PdfDocument) -> Unit,
     onRowLongClick: (PdfDocument) -> Unit,
     onRowMoreClick: (PdfDocument) -> Unit
@@ -1311,6 +1589,8 @@ private fun BoundPdfGridItemCard(
         isSelected = isSelected,
         renderCache = renderCache,
         isScrollInProgress = isScrollInProgress,
+        waitForScrollSettle = waitForScrollSettle,
+        modifier = modifier,
         onClick = onClick,
         onLongClick = onLongClick,
         onMoreClick = onMoreClick
@@ -1331,8 +1611,10 @@ private fun HomeDocumentList(
     onRowLongClick: (PdfDocument) -> Unit,
     onRowToggleFavorite: (PdfDocument) -> Unit,
     onRowShare: (PdfDocument) -> Unit,
-    onRowMoreClick: (PdfDocument) -> Unit
+    onRowMoreClick: (PdfDocument) -> Unit,
+    disableEdgeMotion: Boolean = false
 ) {
+    val reducedEffects = disableEdgeMotion
     if (rows.isEmpty()) {
         HomeEmptyStateBox(
             uiState = uiState,
@@ -1342,6 +1624,7 @@ private fun HomeDocumentList(
         )
     } else if (adaptive.pdfListColumns > 1) {
         val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
+        val waitGridSettle = rememberScrollSettleAwaiter(isGridScrolling)
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(adaptive.pdfListColumns),
@@ -1367,6 +1650,14 @@ private fun HomeDocumentList(
                     isSelected = row.doc.id in uiState.selectedIds,
                     renderCache = container.pdfRenderCache,
                     isScrollInProgress = isGridScrolling,
+                    waitForScrollSettle = waitGridSettle,
+                    modifier = Modifier
+                        .animateItem(
+                            fadeInSpec = AppleRowFadeInSpec,
+                            placementSpec = AppleRowPlacementSpring,
+                            fadeOutSpec = AppleRowFadeOutSpec
+                        )
+                        .appleScrollEdgeEffect(gridState, row.doc.id, reducedEffects),
                     onRowClick = onRowClick,
                     onRowLongClick = onRowLongClick,
                     onRowToggleFavorite = onRowToggleFavorite,
@@ -1377,6 +1668,7 @@ private fun HomeDocumentList(
         }
     } else {
         val isListScrolling = remember(listState) { { listState.isScrollInProgress } }
+        val waitListSettle = rememberScrollSettleAwaiter(isListScrolling)
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(
@@ -1400,6 +1692,14 @@ private fun HomeDocumentList(
                     isSelected = row.doc.id in uiState.selectedIds,
                     renderCache = container.pdfRenderCache,
                     isScrollInProgress = isListScrolling,
+                    waitForScrollSettle = waitListSettle,
+                    modifier = Modifier
+                        .animateItem(
+                            fadeInSpec = AppleRowFadeInSpec,
+                            placementSpec = AppleRowPlacementSpring,
+                            fadeOutSpec = AppleRowFadeOutSpec
+                        )
+                        .appleScrollEdgeEffect(listState, row.doc.id, reducedEffects),
                     onRowClick = onRowClick,
                     onRowLongClick = onRowLongClick,
                     onRowToggleFavorite = onRowToggleFavorite,
@@ -1419,6 +1719,8 @@ private fun PdfGridItemCard(
     isSelected: Boolean,
     renderCache: com.example.engine.PdfRenderCache,
     isScrollInProgress: () -> Boolean,
+    waitForScrollSettle: (suspend () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMoreClick: () -> Unit
@@ -1428,8 +1730,8 @@ private fun PdfGridItemCard(
         selected = isSelected,
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp)
+        modifier = modifier.fillMaxWidth(),
+        shape = GridCardShape
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box(
@@ -1443,6 +1745,7 @@ private fun PdfGridItemCard(
                     thumbWidthPx = 160,
                     thumbHeightPx = 213,
                     isScrollInProgress = isScrollInProgress,
+                    waitForScrollSettle = waitForScrollSettle,
                     modifier = Modifier.fillMaxSize()
                 )
                 if (isSelectionMode) {

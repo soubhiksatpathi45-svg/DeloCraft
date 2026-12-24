@@ -897,4 +897,300 @@ class DeloCraftEngineTest {
         assertTrue("Expected empty page export to fail cleanly", emptyExport.isFailure)
         pdfFile.delete()
     }
+
+    @Test
+    fun `paperWatermarkConfig defaults and bounds sanitization match spec`() {
+        val defaults = com.example.domain.model.PaperWatermarkConfig()
+        assertFalse(defaults.enabled)
+        assertEquals(12, defaults.opacityPercent)
+        assertEquals(40, defaults.sizePercent)
+        assertTrue(defaults.grayscaleWashout)
+        assertEquals(com.example.domain.model.WatermarkPlacement.CENTER, defaults.placement)
+        assertEquals(com.example.domain.model.WatermarkPageScope.ALL_PAGES, defaults.pageScope)
+
+        val clamped = defaults.copy(enabled = true, logoPath = "/tmp/logo.png", opacityPercent = 99, sizePercent = 5).sanitized()
+        assertEquals(40, clamped.opacityPercent)
+        assertEquals(20, clamped.sizePercent)
+        assertTrue(clamped.shouldApplyToPage(0))
+        assertTrue(clamped.shouldApplyToPage(3))
+
+        val firstOnly = clamped.copy(pageScope = com.example.domain.model.WatermarkPageScope.FIRST_PAGE_ONLY)
+        assertTrue(firstOnly.shouldApplyToPage(0))
+        assertFalse(firstOnly.shouldApplyToPage(1))
+    }
+
+    @Test
+    fun `paperWatermarkEngine strips outer white box preserves interior white and handles grayscale and opacity`() {
+        val wmEngine = com.example.engine.PaperWatermarkEngine(context, storageHelper)
+        val raw = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        raw.eraseColor(Color.WHITE)
+        // Draw a vivid blue square logo in the center with an enclosed white hole (letter/shape)
+        for (y in 25..74) {
+            for (x in 25..74) {
+                raw.setPixel(x, y, Color.rgb(20, 90, 220))
+            }
+        }
+        for (y in 42..57) {
+            for (x in 42..57) {
+                raw.setPixel(x, y, Color.WHITE)
+            }
+        }
+
+        val cleaned = wmEngine.removeWhiteBackgroundAndTrim(raw)
+        try {
+            // Trimmed logo should be substantially smaller than the original 100x100 white box
+            assertTrue("Expected trimmed width < 65, got ${cleaned.width}", cleaned.width < 65)
+            assertTrue("Expected trimmed height < 65, got ${cleaned.height}", cleaned.height < 65)
+            // Corner pixel should be transparent
+            assertEquals(0, Color.alpha(cleaned.getPixel(0, 0)))
+            // Interior enclosed white shape MUST stay opaque (not erased by flood-fill)
+            val interior = cleaned.getPixel(cleaned.width / 2, cleaned.height / 2)
+            assertEquals("Interior white detail should remain opaque", 255, Color.alpha(interior))
+            assertTrue(Color.red(interior) > 240 && Color.green(interior) > 240 && Color.blue(interior) > 240)
+            // Blue ring pixel should remain opaque blue
+            val ring = cleaned.getPixel(cleaned.width / 2, (cleaned.height * 0.22f).toInt())
+            assertEquals(255, Color.alpha(ring))
+            assertTrue(Color.blue(ring) > Color.red(ring))
+
+            val gray = wmEngine.applyPaperPressGrayscale(cleaned)
+            try {
+                val gc = gray.getPixel(gray.width / 2, (gray.height * 0.22f).toInt())
+                assertEquals(255, Color.alpha(gc))
+                assertEquals(Color.red(gc), Color.green(gc))
+                assertEquals(Color.green(gc), Color.blue(gc))
+                assertEquals(0, Color.alpha(gray.getPixel(0, 0)))
+
+                // Verify baked opacity (12% -> ~31/255) preserves transparent corners
+                val baked = wmEngine.applyOpacityToAlpha(gray, 0.12f)
+                try {
+                    val bakedRingAlpha = Color.alpha(baked.getPixel(baked.width / 2, (baked.height * 0.22f).toInt()))
+                    assertTrue("Expected baked alpha ~31, got $bakedRingAlpha", bakedRingAlpha in 28..34)
+                    assertEquals(0, Color.alpha(baked.getPixel(0, 0)))
+                } finally {
+                    baked.recycle()
+                }
+            } finally {
+                gray.recycle()
+            }
+        } finally {
+            raw.recycle()
+            cleaned.recycle()
+        }
+
+        // Pure black pixel in grayscale stays dark crisp ink (not washed out to 42+)
+        val black = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+        black.eraseColor(Color.BLACK)
+        val grayBlack = wmEngine.applyPaperPressGrayscale(black)
+        try {
+            assertEquals(0, Color.red(grayBlack.getPixel(5, 5)))
+        } finally {
+            black.recycle()
+            grayBlack.recycle()
+        }
+    }
+
+    @Test
+    fun `paperWatermarkEngine keeps colored background intact and guards all-white logos`() {
+        val wmEngine = com.example.engine.PaperWatermarkEngine(context, storageHelper)
+
+        // 1. Dark/colored background logo should remain intact
+        val darkBadge = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888)
+        darkBadge.eraseColor(Color.rgb(22, 40, 82))
+        for (y in 20..39) {
+            for (x in 20..39) {
+                darkBadge.setPixel(x, y, Color.WHITE)
+            }
+        }
+        val darkOut = wmEngine.removeWhiteBackgroundAndTrim(darkBadge)
+        try {
+            assertEquals(60, darkOut.width)
+            assertEquals(60, darkOut.height)
+            assertEquals(255, Color.alpha(darkOut.getPixel(0, 0)))
+            assertEquals(255, Color.alpha(darkOut.getPixel(30, 30)))
+        } finally {
+            darkBadge.recycle()
+            darkOut.recycle()
+        }
+
+        // 2. All-white logo safety guard must NOT return a completely blank bitmap
+        val allWhite = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        allWhite.eraseColor(Color.WHITE)
+        val whiteOut = wmEngine.removeWhiteBackgroundAndTrim(allWhite)
+        try {
+            assertEquals(255, Color.alpha(whiteOut.getPixel(20, 20)))
+        } finally {
+            allWhite.recycle()
+            whiteOut.recycle()
+        }
+    }
+
+    @Test
+    fun `paperWatermarkEngine flattens opaque RGB and composites watermark sharply onto white and dark pages`() {
+        val wmEngine = com.example.engine.PaperWatermarkEngine(context, storageHelper)
+        val logo = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        logo.eraseColor(Color.rgb(20, 20, 20))
+
+        // 1. Opaque white flattening must have no alpha channel
+        val flat = wmEngine.flattenOnColor(logo, Color.WHITE, 0.20f)
+        try {
+            assertFalse("Flattened watermark bitmap must report hasAlpha == false", flat.hasAlpha())
+            val fc = flat.getPixel(20, 20)
+            assertEquals(255, Color.alpha(fc))
+            assertTrue("Expected darkened neutral tint on white, got r=${Color.red(fc)}", Color.red(fc) in 200..215)
+        } finally {
+            flat.recycle()
+        }
+
+        // 2. Multiply composite on white paper with pure black text in center-top
+        val pageBmp = Bitmap.createBitmap(200, 280, Bitmap.Config.ARGB_8888)
+        pageBmp.eraseColor(Color.WHITE)
+        pageBmp.setPixel(100, 140, Color.BLACK)
+        val cfg = com.example.domain.model.PaperWatermarkConfig(
+            enabled = true,
+            logoPath = "/tmp/logo.png",
+            opacityPercent = 20,
+            sizePercent = 50,
+            grayscaleWashout = true,
+            placement = com.example.domain.model.WatermarkPlacement.CENTER
+        )
+        val composited = wmEngine.compositeWatermarkOntoBitmap(
+            pageBitmap = pageBmp,
+            styledLogo = logo,
+            pageW = 200f,
+            pageH = 280f,
+            drawX = 0f,
+            drawYFromBottom = 0f,
+            drawW = 200f,
+            drawH = 280f,
+            config = cfg,
+            isDarkBackground = false
+        )
+        try {
+            // Corner outside logo remains pure white
+            assertEquals(Color.WHITE, composited.getPixel(5, 5))
+            // White paper under logo gets faint watermark tint
+            val wmPixel = composited.getPixel(95, 140)
+            assertTrue("Expected watermark tint < 230 on white paper, got ${Color.red(wmPixel)}", Color.red(wmPixel) < 230)
+            // Pure black text stays razor-sharp black
+            val textPixel = composited.getPixel(100, 140)
+            assertEquals(0, Color.red(textPixel))
+            assertEquals(0, Color.green(textPixel))
+            assertEquals(0, Color.blue(textPixel))
+        } finally {
+            if (composited !== pageBmp) composited.recycle()
+            pageBmp.recycle()
+        }
+
+        // 3. Dark background composite brightens dark canvas so watermark stays visible
+        val darkPage = Bitmap.createBitmap(200, 280, Bitmap.Config.ARGB_8888)
+        darkPage.eraseColor(Color.rgb(20, 23, 32))
+        val lightLogo = wmEngine.applyPaperPressGrayscale(logo, invertForDarkBackground = true)
+        val darkComp = wmEngine.compositeWatermarkOntoBitmap(
+            pageBitmap = darkPage,
+            styledLogo = lightLogo,
+            pageW = 200f,
+            pageH = 280f,
+            drawX = 0f,
+            drawYFromBottom = 0f,
+            drawW = 200f,
+            drawH = 280f,
+            config = cfg,
+            isDarkBackground = true
+        )
+        try {
+            assertTrue(
+                "Expected dark canvas watermark to lighten pixel above 20",
+                Color.red(darkComp.getPixel(100, 140)) > 45
+            )
+            assertEquals(20, Color.red(darkComp.getPixel(5, 5)))
+        } finally {
+            if (darkComp !== darkPage) darkComp.recycle()
+            darkPage.recycle()
+            lightLogo.recycle()
+            logo.recycle()
+        }
+    }
+
+    @Test
+    fun `generatePdf bakes opaque watermark into background and page pixels without SMask and handles skipped image index`() = runTest {
+        val wmEngine = com.example.engine.PaperWatermarkEngine(context, storageHelper)
+        val sourceFile = File(storageHelper.tempDir, "source_logo_input.png")
+        val logoBmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        logoBmp.eraseColor(Color.rgb(30, 60, 160))
+        sourceFile.outputStream().use { out ->
+            logoBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        logoBmp.recycle()
+
+        // Import through the real single-pass URI pipeline
+        val importedPath = wmEngine.importLogoFromUri(android.net.Uri.fromFile(sourceFile)).getOrThrow()
+        assertTrue(wmEngine.isLogoFileReadable(importedPath))
+        sourceFile.delete()
+
+        val missingFirst = File(storageHelper.tempDir, "missing_skip.jpg").apply {
+            if (exists()) delete()
+        }
+        val f1 = createSampleImageFile("wm_p1.jpg", 300, 400)
+        val f2 = createSampleImageFile("wm_p2.jpg", 300, 400)
+        val imgBad = WorkspaceImage("wm0", missingFirst.absolutePath, missingFirst.name, 0L, 500L)
+        val img1 = WorkspaceImage("wm1", f1.absolutePath, f1.name, f1.length(), 1000L)
+        val img2 = WorkspaceImage("wm2", f2.absolutePath, f2.name, f2.length(), 2000L)
+        val wmGenerator = PdfGeneratorEngine(imageEngine, storageHelper, wmEngine)
+
+        val cfg = ConversionConfig(
+            fileName = "Watermarked_Test",
+            pageSize = PageSizePreset.A4,
+            watermark = com.example.domain.model.PaperWatermarkConfig(
+                enabled = true,
+                logoPath = importedPath,
+                opacityPercent = 20,
+                sizePercent = 40,
+                grayscaleWashout = true,
+                placement = com.example.domain.model.WatermarkPlacement.CENTER,
+                pageScope = com.example.domain.model.WatermarkPageScope.FIRST_PAGE_ONLY
+            )
+        )
+
+        val result = wmGenerator.generatePdf(listOf(imgBad, img1, img2), cfg) { _, _ -> }
+        assertTrue("Expected watermarked PDF generation to succeed", result.isSuccess)
+        val generated = result.getOrThrow()
+        assertEquals(2, generated.pageCount)
+
+        val savedPdf = storageHelper.materializeToTempFile(generated.filePath)
+            ?: error("Could not open generated PDF: ${generated.filePath}")
+        try {
+            PDDocument.load(savedPdf).use { pd ->
+                val p0Resources = pd.getPage(0).resources
+                val p0Images = p0Resources.xObjectNames.mapNotNull { name ->
+                    p0Resources.getXObject(name) as? com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+                }
+                val p1Images = pd.getPage(1).resources.xObjectNames.count { name ->
+                    pd.getPage(1).resources.getXObject(name) is com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+                }
+                // Even though imgBad was skipped, actual page 0 (f1) MUST receive the watermark
+                assertEquals("Page 0 should contain watermark + content image", 2, p0Images.size)
+                assertEquals("Page 1 should contain only content image", 1, p1Images)
+
+                // Verify NONE of the embedded images depend on fragile /SMask transparency
+                p0Images.forEach { img ->
+                    assertFalse(
+                        "Watermark/page image should be opaque without /SMask",
+                        img.cosObject.containsKey(com.tom_roush.pdfbox.cos.COSName.SMASK)
+                    )
+                }
+
+                // Verify watermark is drawn BEFORE page content image in the stream
+                val rawStream = pd.getPage(0).contents.readBytes().toString(Charsets.ISO_8859_1)
+                val firstDo = rawStream.indexOf(" Do")
+                val secondDo = rawStream.indexOf(" Do", firstDo + 3)
+                assertTrue("Expected watermark Do and content Do on page 0", firstDo >= 0 && secondDo > firstDo)
+            }
+        } finally {
+            if (storageHelper.isTempMaterializedFile(savedPdf)) savedPdf.delete()
+            if (!generated.filePath.startsWith("content://")) File(generated.filePath).delete()
+            wmEngine.deleteLogoFile(importedPath)
+            assertFalse(wmEngine.isLogoFileReadable(importedPath))
+        }
+    }
 }
+

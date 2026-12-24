@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -21,12 +22,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -134,9 +138,8 @@ fun PdfReaderScreen(
     var targetPageForRestore by remember(documentId) { mutableStateOf<Int?>(null) }
     val zoomAnim = remember { Animatable(1f) }
     val panAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    // Coarse booleans prevent 120Hz full-screen recompositions while pinching/panning
+    // Coarse boolean prevents 120Hz full-screen recompositions while pinching/panning
     val isZoomed by remember { derivedStateOf { zoomAnim.value > 1.05f } }
-    val isTransformEnabled by remember { derivedStateOf { zoomAnim.value > 1.02f } }
     var settledZoomBucket by remember { mutableFloatStateOf(1f) }
 
     LaunchedEffect(Unit) {
@@ -304,184 +307,56 @@ fun PdfReaderScreen(
         label = "reader_bg_color"
     )
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val resetChipTopPadding by animateDpAsState(
+        targetValue = if (showChrome) statusBarTop + 72.dp else statusBarTop + 16.dp,
+        animationSpec = DeloMotion.snappySpring(),
+        label = "reader_reset_chip_top"
+    )
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
-        containerColor = bgColor,
-        topBar = {
-            AnimatedVisibility(
-                visible = showChrome,
-                enter = DeloMotion.topBarEnter(),
-                exit = DeloMotion.topBarExit()
-            ) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = doc?.displayName ?: "PDF Reader",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (pageCount > 0) {
-                                Text(
-                                    text = "Page ${currentPage + 1} of $pageCount",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { nightMode = !nightMode },
-                            modifier = Modifier.testTag("reader_night_mode")
-                        ) {
-                            Icon(
-                                imageVector = if (nightMode) Icons.Filled.BrightnessHigh else Icons.Filled.Brightness2,
-                                contentDescription = "Toggle Night Reading Mode"
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                targetPageForRestore = currentPage
-                                scrollMode = if (scrollMode == ReaderScrollMode.VERTICAL) {
-                                    ReaderScrollMode.HORIZONTAL
-                                } else {
-                                    ReaderScrollMode.VERTICAL
-                                }
-                                scope.launch {
-                                    zoomAnim.animateTo(1f, DeloMotion.snappySpring())
-                                    panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring())
-                                }
-                            },
-                            modifier = Modifier.testTag("reader_scroll_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (scrollMode == ReaderScrollMode.VERTICAL) Icons.Filled.SwapHoriz else Icons.Filled.SwapVert,
-                                contentDescription = "Toggle reading direction"
-                            )
-                        }
-                        doc?.let { currentDoc ->
-                            IconButton(
-                                onClick = { onOpenAnnotator(currentDoc.id) },
-                                modifier = Modifier.testTag("reader_annotate_button")
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit / Annotate")
-                            }
-                            IconButton(onClick = { container.shareAndPrintHelper.sharePdf(currentDoc) }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share PDF")
-                            }
-                            IconButton(onClick = { container.shareAndPrintHelper.printPdf(context, currentDoc) }) {
-                                Icon(Icons.Filled.Print, contentDescription = "Print PDF")
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                    )
-                )
-            }
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = showChrome && pageCount > 1,
-                enter = DeloMotion.bottomBarEnter(),
-                exit = DeloMotion.bottomBarExit()
-            ) {
-                Surface(
-                    tonalElevation = 3.dp,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        containerColor = bgColor
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val path = activeRenderPath
+            if (path == null || pageCount == 0) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.clickable { showJumpDialog = true }
-                        ) {
-                            Text(
-                                text = "${currentPage + 1} / $pageCount",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                        Slider(
-                            value = currentPage.toFloat(),
-                            onValueChange = { value ->
-                                val target = value.roundToInt().coerceIn(0, pageCount - 1)
-                                currentPage = target
-                                scope.launch {
-                                    if (scrollMode == ReaderScrollMode.VERTICAL) {
-                                        listState.scrollToItem(target)
-                                    } else {
-                                        pagerState.scrollToPage(target)
-                                    }
-                                }
-                            },
-                            valueRange = 0f..(pageCount - 1).toFloat().coerceAtLeast(1f),
-                            modifier = Modifier.weight(1f)
+                    CircularProgressIndicator()
+                }
+            } else {
+                var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+                val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+                    val nextZoom = (zoomAnim.value * zoomChange).coerceIn(1f, 5f)
+                    val nextPan = if (nextZoom > 1.01f) {
+                        val maxX = (viewportSize.width * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                        val maxY = (viewportSize.height * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
+                        val raw = panAnim.value + panChange
+                        Offset(
+                            x = raw.x.coerceIn(-maxX, maxX),
+                            y = raw.y.coerceIn(-maxY, maxY)
                         )
-                        doc?.let { currentDoc ->
-                            TextButton(onClick = { onOpenAnnotator(currentDoc.id) }) {
-                                Text("Annotate")
-                            }
-                        }
+                    } else {
+                        Offset.Zero
+                    }
+                    scope.launch {
+                        zoomAnim.snapTo(nextZoom)
+                        panAnim.snapTo(nextPan)
                     }
                 }
-            }
-        }
-    ) { innerPadding ->
-        val path = activeRenderPath
-        if (path == null || pageCount == 0) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-            val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-                val nextZoom = (zoomAnim.value * zoomChange).coerceIn(1f, 5f)
-                val nextPan = if (nextZoom > 1.01f) {
-                    val maxX = (viewportSize.width * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
-                    val maxY = (viewportSize.height * (nextZoom - 1f) * 0.5f).coerceAtLeast(0f)
-                    val raw = panAnim.value + panChange
-                    Offset(
-                        x = raw.x.coerceIn(-maxX, maxX),
-                        y = raw.y.coerceIn(-maxY, maxY)
-                    )
-                } else {
-                    Offset.Zero
-                }
-                scope.launch {
-                    zoomAnim.snapTo(nextZoom)
-                    panAnim.snapTo(nextPan)
-                }
-            }
 
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .onSizeChanged { viewportSize = it }
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { viewportSize = it }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { showChrome = !showChrome },
@@ -499,7 +374,8 @@ fun PdfReaderScreen(
                     }
                     .transformable(
                         state = transformState,
-                        enabled = isTransformEnabled || scrollMode == ReaderScrollMode.VERTICAL
+                        canPan = { isZoomed },
+                        enabled = true
                     )
             ) {
                 val targetWidthPx = (constraints.maxWidth * settledZoomBucket)
@@ -532,7 +408,12 @@ fun PdfReaderScreen(
                 if (scrollMode == ReaderScrollMode.VERTICAL) {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = statusBarTop + 72.dp,
+                            bottom = navBarBottom + 88.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = contentMod
@@ -602,7 +483,7 @@ fun PdfReaderScreen(
                     exit = DeloMotion.topBarExit(),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .padding(top = resetChipTopPadding, end = 16.dp)
                 ) {
                     val zoomLabel by remember {
                         derivedStateOf { "${String.format(Locale.US, "%.1f", zoomAnim.value)}× Reset" }
@@ -625,6 +506,147 @@ fun PdfReaderScreen(
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
+                    }
+                }
+            }
+            }
+
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = DeloMotion.topBarEnter(),
+                exit = DeloMotion.topBarExit(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = doc?.displayName ?: "PDF Reader",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (pageCount > 0) {
+                                Text(
+                                    text = "Page ${currentPage + 1} of $pageCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { nightMode = !nightMode },
+                            modifier = Modifier.testTag("reader_night_mode")
+                        ) {
+                            Icon(
+                                imageVector = if (nightMode) Icons.Filled.BrightnessHigh else Icons.Filled.Brightness2,
+                                contentDescription = "Toggle Night Reading Mode"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                targetPageForRestore = currentPage
+                                scrollMode = if (scrollMode == ReaderScrollMode.VERTICAL) {
+                                    ReaderScrollMode.HORIZONTAL
+                                } else {
+                                    ReaderScrollMode.VERTICAL
+                                }
+                                scope.launch {
+                                    launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
+                                    launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
+                                }
+                            },
+                            modifier = Modifier.testTag("reader_scroll_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (scrollMode == ReaderScrollMode.VERTICAL) Icons.Filled.SwapHoriz else Icons.Filled.SwapVert,
+                                contentDescription = "Toggle reading direction"
+                            )
+                        }
+                        doc?.let { currentDoc ->
+                            IconButton(
+                                onClick = { onOpenAnnotator(currentDoc.id) },
+                                modifier = Modifier.testTag("reader_annotate_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Edit / Annotate")
+                            }
+                            IconButton(onClick = { container.shareAndPrintHelper.sharePdf(currentDoc) }) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share PDF")
+                            }
+                            IconButton(onClick = { container.shareAndPrintHelper.printPdf(context, currentDoc) }) {
+                                Icon(Icons.Filled.Print, contentDescription = "Print PDF")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showChrome && pageCount > 1,
+                enter = DeloMotion.bottomBarEnter(),
+                exit = DeloMotion.bottomBarExit(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                Surface(
+                    tonalElevation = 3.dp,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { showJumpDialog = true }
+                        ) {
+                            Text(
+                                text = "${currentPage + 1} / $pageCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        Slider(
+                            value = currentPage.toFloat(),
+                            onValueChange = { value ->
+                                val target = value.roundToInt().coerceIn(0, pageCount - 1)
+                                currentPage = target
+                                scope.launch {
+                                    if (scrollMode == ReaderScrollMode.VERTICAL) {
+                                        listState.scrollToItem(target)
+                                    } else {
+                                        pagerState.scrollToPage(target)
+                                    }
+                                }
+                            },
+                            valueRange = 0f..(pageCount - 1).toFloat().coerceAtLeast(1f),
+                            modifier = Modifier.weight(1f)
+                        )
+                        doc?.let { currentDoc ->
+                            TextButton(onClick = { onOpenAnnotator(currentDoc.id) }) {
+                                Text("Annotate")
+                            }
+                        }
                     }
                 }
             }

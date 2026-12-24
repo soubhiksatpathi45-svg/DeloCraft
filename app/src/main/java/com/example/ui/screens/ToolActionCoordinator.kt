@@ -55,6 +55,7 @@ import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.theme.DeloSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -112,7 +113,8 @@ fun rememberToolActionController(
             workingLabel = "Converting document to PDF…"
             try {
                 val baseName = withContext(Dispatchers.IO) { resolveBaseFileName(context, uri, "Document") }
-                container.officeConversionEngine.docxToPdf(uri.toString(), baseName)
+                val wm = container.preferencesRepository.preferences.first().paperWatermark
+                container.officeConversionEngine.docxToPdf(uri.toString(), baseName, wm)
                     .onSuccess { res ->
                         val created = container.pdfRepository.registerCreatedPdf(
                             res.filePath, res.contentUri, res.displayName,
@@ -141,7 +143,8 @@ fun rememberToolActionController(
             workingLabel = "Converting slides to PDF…"
             try {
                 val baseName = withContext(Dispatchers.IO) { resolveBaseFileName(context, uri, "Presentation") }
-                container.officeConversionEngine.pptToPdf(uri.toString(), baseName)
+                val wm = container.preferencesRepository.preferences.first().paperWatermark
+                container.officeConversionEngine.pptToPdf(uri.toString(), baseName, wm)
                     .onSuccess { res ->
                         val created = container.pdfRepository.registerCreatedPdf(
                             res.filePath, res.contentUri, res.displayName,

@@ -18,6 +18,7 @@ import android.util.Log
 import android.util.LruCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,7 +71,6 @@ class PdfRenderCache(
         private const val STALE_TMP_AGE_MS = 5L * 60L * 1000L
         private const val WEBP_QUALITY = 80
         private const val MAX_FAILED_CACHE_ENTRIES = 512
-        private const val DISK_TOUCH_INTERVAL_MS = 60L * 1000L
 
         /**
          * Deterministic SHA-256 base thumbnail key stored in Room metadata.
@@ -117,20 +117,39 @@ class PdfRenderCache(
         }
     }
 
-    private var maxSizeKb: Int = performanceProfile.thumbnailCacheMaxKb.coerceAtLeast(6 * 1024)
+    private class InFlightThumb(
+        val deferred: Deferred<Bitmap?>,
+        val waiters: AtomicInteger = AtomicInteger(0)
+    )
 
-    private val memoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(maxSizeKb) {
+    private var thumbMaxSizeKb: Int = computeThumbCacheMaxKb(performanceProfile)
+    private var pageMaxSizeKb: Int = computePageCacheMaxKb(performanceProfile)
+
+    // Dedicated L1 cache strictly for tiny Home/Files thumbnails so large reader pages NEVER evict them.
+    private val thumbMemoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(thumbMaxSizeKb) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
-    private val thumbDispatcher = Dispatchers.IO.limitedParallelism(2)
-    private val thumbScope = CoroutineScope(SupervisorJob() + thumbDispatcher)
+    // Dedicated L1 cache for large PDF reader pages.
+    private val pageMemoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(pageMaxSizeKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
+    // Three isolated lanes so fast L2 disk hits NEVER wait behind slow native PdfRenderer or WebP writes.
+    private val diskReadDispatcher = Dispatchers.IO.limitedParallelism(2)
+    private val nativeRenderDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val diskWriteDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val nativeRenderScope = CoroutineScope(SupervisorJob() + nativeRenderDispatcher)
+    private val diskWriteScope = CoroutineScope(SupervisorJob() + diskWriteDispatcher)
+
     private val diskCacheDir: File by lazy { File(context.cacheDir, DISK_CACHE_DIR_NAME) }
+    private val diskHashCache = ConcurrentHashMap<String, String>()
     private val keysByPath = ConcurrentHashMap<String, MutableSet<String>>()
     private val diskFilesByPath = ConcurrentHashMap<String, MutableSet<String>>()
     private val failedKeys = ConcurrentHashMap<String, Long>()
-    private val inFlightThumbs = ConcurrentHashMap<String, Deferred<Bitmap?>>()
+    private val inFlightThumbs = ConcurrentHashMap<String, InFlightThumb>()
     private val diskWriteCounter = AtomicInteger(0)
 
     private val renderMutex = Mutex()
@@ -151,22 +170,41 @@ class PdfRenderCache(
         Paint().apply { colorFilter = ColorMatrixColorFilter(invert) }
     }
 
-    fun updateProfile(profile: DevicePerformanceProfile) {
-        performanceProfile = profile
-        maxSizeKb = profile.thumbnailCacheMaxKb.coerceAtLeast(6 * 1024)
-        memoryCache.resize(maxSizeKb)
+    private fun computeThumbCacheMaxKb(profile: DevicePerformanceProfile): Int {
+        val total = profile.thumbnailCacheMaxKb.coerceAtLeast(6 * 1024)
+        return if (profile.isBudgetTier) {
+            (total * 0.55f).roundToInt().coerceIn(5 * 1024, 12 * 1024)
+        } else {
+            (total * 0.40f).roundToInt().coerceIn(10 * 1024, 24 * 1024)
+        }
     }
 
-    fun cacheSizeBytes(): Long = memoryCache.size().toLong() * 1024L
+    private fun computePageCacheMaxKb(profile: DevicePerformanceProfile): Int {
+        val total = profile.thumbnailCacheMaxKb.coerceAtLeast(10 * 1024)
+        val thumb = computeThumbCacheMaxKb(profile)
+        return (total - thumb).coerceAtLeast(8 * 1024)
+    }
 
-    fun cacheMaxBytes(): Long = maxSizeKb.toLong() * 1024L
+    fun updateProfile(profile: DevicePerformanceProfile) {
+        performanceProfile = profile
+        thumbMaxSizeKb = computeThumbCacheMaxKb(profile)
+        pageMaxSizeKb = computePageCacheMaxKb(profile)
+        thumbMemoryCache.resize(thumbMaxSizeKb)
+        pageMemoryCache.resize(pageMaxSizeKb)
+    }
+
+    fun cacheSizeBytes(): Long = (thumbMemoryCache.size().toLong() + pageMemoryCache.size().toLong()) * 1024L
+
+    fun cacheMaxBytes(): Long = (thumbMaxSizeKb.toLong() + pageMaxSizeKb.toLong()) * 1024L
 
     fun clearAll() {
         cacheGeneration.incrementAndGet()
         invalidatedPaths.clear()
         failedKeys.clear()
         keysByPath.clear()
-        memoryCache.evictAll()
+        diskHashCache.clear()
+        thumbMemoryCache.evictAll()
+        pageMemoryCache.evictAll()
         if (renderMutex.tryLock()) {
             try {
                 closeActiveRenderer()
@@ -185,12 +223,13 @@ class PdfRenderCache(
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
                 level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
-                memoryCache.trimToSize((memoryCache.maxSize() / 3).coerceAtLeast(1))
+                pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 4).coerceAtLeast(1))
+                thumbMemoryCache.trimToSize((thumbMemoryCache.maxSize() / 2).coerceAtLeast(1))
                 tryCloseActiveRendererIfIdle()
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
                 level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
-                memoryCache.trimToSize((memoryCache.maxSize() / 2).coerceAtLeast(1))
+                pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 2).coerceAtLeast(1))
                 tryCloseActiveRendererIfIdle()
             }
         }
@@ -225,9 +264,29 @@ class PdfRenderCache(
         return effectiveW to effectiveH
     }
 
+    private fun buildMemoryThumbKey(
+        pathOrUri: String,
+        lastModified: Long,
+        fileSizeBytes: Long,
+        pageIndex: Int,
+        widthPx: Int,
+        heightPx: Int,
+        configName: String
+    ): String = "$pathOrUri|$lastModified|$fileSizeBytes|$pageIndex|${widthPx}x${heightPx}|$configName"
+
+    private fun resolveDiskHash(memoryKey: String): String {
+        diskHashCache[memoryKey]?.let { return it }
+        if (diskHashCache.size > 1024) {
+            diskHashCache.clear()
+        }
+        val hash = sha256Hex(memoryKey)
+        diskHashCache[memoryKey] = hash
+        return hash
+    }
+
     /**
      * Synchronous L1 memory-cache lookup ONLY. Safe to call during Compose composition
-     * with zero disk reads and zero native calls.
+     * with zero disk reads, zero SHA-256 hashing, and zero native calls.
      */
     fun getCachedThumbnail(
         pathOrUri: String,
@@ -239,7 +298,7 @@ class PdfRenderCache(
     ): Bitmap? {
         val profile = performanceProfile
         val (effectiveW, effectiveH) = resolveThumbDimensions(targetWidthPx, targetHeightPx)
-        val key = buildThumbnailCacheKey(
+        val key = buildMemoryThumbKey(
             pathOrUri = pathOrUri,
             lastModified = lastModified,
             fileSizeBytes = fileSizeBytes,
@@ -248,12 +307,12 @@ class PdfRenderCache(
             heightPx = effectiveH,
             configName = profile.thumbnailBitmapConfig.name
         )
-        return memoryCache.get(key)?.takeIf { !it.isRecycled }
+        return thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }
     }
 
     /**
-     * Fast L2 persistent disk cache check only (no PdfRenderer opened).
-     * Safe to run even during active fling so previously rendered thumbnails pop in rapidly.
+     * Fast L2 persistent disk cache check on its own isolated diskReadDispatcher.
+     * NEVER blocked by slow native PdfRenderer renders or background WebP writes.
      */
     suspend fun loadDiskThumbnail(
         pathOrUri: String,
@@ -262,11 +321,11 @@ class PdfRenderCache(
         lastModified: Long = 0L,
         fileSizeBytes: Long = 0L,
         targetHeightPx: Int = LIST_THUMB_HEIGHT_PX
-    ): Bitmap? = withContext(thumbDispatcher) {
+    ): Bitmap? = withContext(diskReadDispatcher) {
         currentCoroutineContext().ensureActive()
         val profile = performanceProfile
         val (effectiveW, effectiveH) = resolveThumbDimensions(targetWidthPx, targetHeightPx)
-        val key = buildThumbnailCacheKey(
+        val key = buildMemoryThumbKey(
             pathOrUri = pathOrUri,
             lastModified = lastModified,
             fileSizeBytes = fileSizeBytes,
@@ -275,14 +334,14 @@ class PdfRenderCache(
             heightPx = effectiveH,
             configName = profile.thumbnailBitmapConfig.name
         )
-        memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+        thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
         if (failedKeys.containsKey(key)) return@withContext null
 
-        val diskName = "$key.webp"
+        val diskName = "${resolveDiskHash(key)}.webp"
         val diskBmp = readDiskThumbnail(diskName) ?: return@withContext null
         trackKeyForPath(pathOrUri, key)
         trackDiskFile(pathOrUri, diskName)
-        memoryCache.put(key, diskBmp)
+        thumbMemoryCache.put(key, diskBmp)
         diskBmp
     }
 
@@ -296,12 +355,13 @@ class PdfRenderCache(
         val effectiveW = targetWidthPx.coerceIn(180, profile.maxReaderPageWidthPx)
         val config = profile.readerBitmapConfig
         val key = "page|$pathOrUri|$pageIndex|$effectiveW|$nightMode|${config.name}"
-        return memoryCache.get(key)?.takeIf { !it.isRecycled }
+        return pageMemoryCache.get(key)?.takeIf { !it.isRecycled }
     }
 
     /**
-     * Two-tier deduplicated thumbnail load strictly on the bounded background dispatcher (max 2 parallel).
-     * Order: L1 Memory -> Negative Cache -> L2 Disk (WebP) -> Isolated fixed-size PdfRenderer render.
+     * Two-tier deduplicated thumbnail load with ref-counted cancellation so scrolled-away
+     * items never queue up stale native PdfRenderer renders.
+     * Order: L1 Memory -> Negative Cache -> L2 Disk (isolated lane) -> Serialized PdfRenderer -> async L2 write.
      */
     suspend fun renderThumbnail(
         pathOrUri: String,
@@ -315,7 +375,7 @@ class PdfRenderCache(
         val profile = performanceProfile
         val (effectiveW, effectiveH) = resolveThumbDimensions(targetWidthPx, targetHeightPx)
         val config = profile.thumbnailBitmapConfig
-        val key = buildThumbnailCacheKey(
+        val key = buildMemoryThumbKey(
             pathOrUri = pathOrUri,
             lastModified = lastModified,
             fileSizeBytes = fileSizeBytes,
@@ -326,49 +386,70 @@ class PdfRenderCache(
         )
 
         // L1 fast hit (before touching map or coroutine scheduler)
-        memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
+        thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
         if (failedKeys.containsKey(key)) return null
 
-        val deferred = inFlightThumbs.computeIfAbsent(key) {
-            thumbScope.async {
-                try {
-                    memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@async it }
-                    val diskName = "$key.webp"
-                    readDiskThumbnail(diskName)?.let { diskBmp ->
-                        trackKeyForPath(pathOrUri, key)
-                        trackDiskFile(pathOrUri, diskName)
-                        memoryCache.put(key, diskBmp)
-                        return@async diskBmp
-                    }
-
-                    val rendered = renderThumbnailIsolated(
-                        pathOrUri = pathOrUri,
-                        pageIndex = pageIndex,
-                        targetWidthPx = effectiveW,
-                        targetHeightPx = effectiveH,
-                        bitmapConfig = config
-                    )
-                    if (rendered != null) {
-                        trackKeyForPath(pathOrUri, key)
-                        memoryCache.put(key, rendered)
-                        writeDiskThumbnailAtomic(pathOrUri, diskName, rendered)
-                        rendered
-                    } else {
-                        trackKeyForPath(pathOrUri, key)
-                        recordFailedKey(key)
-                        null
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } finally {
-                    inFlightThumbs.remove(key)
-                }
-            }
+        val diskName = "${resolveDiskHash(key)}.webp"
+        val diskHit = withContext(diskReadDispatcher) {
+            currentCoroutineContext().ensureActive()
+            readDiskThumbnail(diskName)
+        }
+        if (diskHit != null) {
+            trackKeyForPath(pathOrUri, key)
+            trackDiskFile(pathOrUri, diskName)
+            thumbMemoryCache.put(key, diskHit)
+            return diskHit
         }
 
+        val entry = inFlightThumbs.compute(key) { _, existing ->
+            val current = existing?.takeIf { !it.deferred.isCancelled }
+            if (current != null) {
+                current.waiters.incrementAndGet()
+                current
+            } else {
+                lateinit var created: InFlightThumb
+                val deferred = nativeRenderScope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@async it }
+                        val rendered = renderThumbnailIsolated(
+                            pathOrUri = pathOrUri,
+                            pageIndex = pageIndex,
+                            targetWidthPx = effectiveW,
+                            targetHeightPx = effectiveH,
+                            bitmapConfig = config
+                        )
+                        if (rendered != null) {
+                            trackKeyForPath(pathOrUri, key)
+                            thumbMemoryCache.put(key, rendered)
+                            // Compress & prune asynchronously so UI receives bitmap immediately.
+                            diskWriteScope.launch {
+                                writeDiskThumbnailAtomic(pathOrUri, diskName, rendered)
+                            }
+                            rendered
+                        } else {
+                            trackKeyForPath(pathOrUri, key)
+                            recordFailedKey(key)
+                            null
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } finally {
+                        inFlightThumbs.remove(key, created)
+                    }
+                }
+                created = InFlightThumb(deferred, AtomicInteger(1))
+                created
+            }
+        } ?: return null
+
         return try {
-            deferred.await()
+            entry.deferred.await()
         } catch (ce: CancellationException) {
+            if (entry.waiters.decrementAndGet() <= 0) {
+                inFlightThumbs.remove(key, entry)
+                entry.deferred.cancel()
+            }
             throw ce
         }
     }
@@ -378,13 +459,13 @@ class PdfRenderCache(
         pageIndex: Int,
         targetWidthPx: Int,
         nightMode: Boolean
-    ): Bitmap? = withContext(Dispatchers.IO) {
+    ): Bitmap? = withContext(nativeRenderDispatcher) {
         currentCoroutineContext().ensureActive()
         val profile = performanceProfile
         val effectiveW = targetWidthPx.coerceIn(180, profile.maxReaderPageWidthPx)
         val config = profile.readerBitmapConfig
         val key = "page|$pathOrUri|$pageIndex|$effectiveW|$nightMode|${config.name}"
-        memoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+        pageMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
         val bmp = renderPageInternal(
             pathOrUri = pathOrUri,
@@ -395,7 +476,7 @@ class PdfRenderCache(
         )
         if (bmp != null) {
             trackKeyForPath(pathOrUri, key)
-            memoryCache.put(key, bmp)
+            pageMemoryCache.put(key, bmp)
         }
         bmp
     }
@@ -424,11 +505,11 @@ class PdfRenderCache(
         if (offsets.isEmpty()) return
 
         prefetchJob?.cancel()
-        prefetchJob = scope.launch(Dispatchers.IO) {
+        prefetchJob = scope.launch(nativeRenderDispatcher) {
             for (pageIdx in offsets) {
                 if (!currentCoroutineContext().isActive) return@launch
                 val key = "page|$pathOrUri|$pageIdx|$effectiveW|$nightMode|${config.name}"
-                val cached = memoryCache.get(key)?.takeIf { !it.isRecycled }
+                val cached = pageMemoryCache.get(key)?.takeIf { !it.isRecycled }
                 if (cached != null) continue
                 val bmp = renderPageInternal(
                     pathOrUri = pathOrUri,
@@ -439,7 +520,7 @@ class PdfRenderCache(
                 )
                 if (bmp != null) {
                     trackKeyForPath(pathOrUri, key)
-                    memoryCache.put(key, bmp)
+                    pageMemoryCache.put(key, bmp)
                 }
             }
         }
@@ -450,13 +531,15 @@ class PdfRenderCache(
         val trackedKeys = keysByPath.remove(pathOrUri)
         if (!trackedKeys.isNullOrEmpty()) {
             for (k in trackedKeys) {
-                memoryCache.remove(k)
+                thumbMemoryCache.remove(k)
+                pageMemoryCache.remove(k)
+                diskHashCache.remove(k)
                 failedKeys.remove(k)
             }
         }
         val trackedDiskFiles = diskFilesByPath.remove(pathOrUri)
         if (!trackedDiskFiles.isNullOrEmpty()) {
-            thumbScope.launch {
+            diskWriteScope.launch {
                 val dir = diskCacheDir
                 for (fileName in trackedDiskFiles) {
                     runCatching { File(dir, fileName).delete() }
@@ -504,15 +587,11 @@ class PdfRenderCache(
             val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
             if (decoded == null) {
                 runCatching { file.delete() }
-            } else {
-                val now = System.currentTimeMillis()
-                if (now - file.lastModified() > DISK_TOUCH_INTERVAL_MS) {
-                    runCatching { file.setLastModified(now) }
-                }
             }
             decoded
         } catch (_: OutOfMemoryError) {
-            memoryCache.trimToSize((memoryCache.maxSize() / 2).coerceAtLeast(1))
+            pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 3).coerceAtLeast(1))
+            thumbMemoryCache.trimToSize((thumbMemoryCache.maxSize() / 2).coerceAtLeast(1))
             null
         } catch (io: IOException) {
             Log.w(TAG, "Disk thumbnail read failed: $fileName", io)
@@ -641,7 +720,8 @@ class PdfRenderCache(
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: OutOfMemoryError) {
-            memoryCache.trimToSize((memoryCache.maxSize() / 3).coerceAtLeast(1))
+            pageMemoryCache.trimToSize((pageMemoryCache.maxSize() / 4).coerceAtLeast(1))
+            thumbMemoryCache.trimToSize((thumbMemoryCache.maxSize() / 2).coerceAtLeast(1))
             null
         } catch (_: SecurityException) {
             null
@@ -728,7 +808,8 @@ class PdfRenderCache(
         } catch (_: OutOfMemoryError) {
             workingBmp?.recycle()
             closeActiveRenderer()
-            memoryCache.evictAll()
+            pageMemoryCache.evictAll()
+            thumbMemoryCache.trimToSize((thumbMemoryCache.maxSize() / 2).coerceAtLeast(1))
             if (allowRetryOnOom) {
                 return@withLock renderPageInternalNoLock(
                     pathOrUri = pathOrUri,

@@ -81,6 +81,14 @@ import java.text.DateFormat
 import java.util.Date
 
 private val LockedBadgeRed = Color(0xFFDC2626)
+private val PdfCornerTagBg = Color(0xC7151923)
+private val ThumbShape = RoundedCornerShape(10.dp)
+private val PdfCornerTagShape = RoundedCornerShape(6.dp)
+private val DefaultRowShape = RoundedCornerShape(16.dp)
+private val BadgeShape = RoundedCornerShape(6.dp)
+private val StarAmberDark = Color(0xFFF59E0B)
+private val StarAmberLight = Color(0xFFD97706)
+private val LockedBadgeFgDark = Color(0xFFFCA5A5)
 
 @Composable
 fun PdfThumbnailBox(
@@ -91,7 +99,8 @@ fun PdfThumbnailBox(
     showPdfCornerTag: Boolean = true,
     thumbWidthPx: Int = PdfRenderCache.LIST_THUMB_WIDTH_PX,
     thumbHeightPx: Int = PdfRenderCache.LIST_THUMB_HEIGHT_PX,
-    isScrollInProgress: () -> Boolean = { false }
+    isScrollInProgress: () -> Boolean = { false },
+    waitForScrollSettle: (suspend () -> Unit)? = null
 ) {
     val cacheKeyPath = doc.contentUri ?: doc.filePath
     val skipRender = doc.isPasswordProtected || doc.isCorrupted
@@ -99,7 +108,7 @@ fun PdfThumbnailBox(
         "$cacheKeyPath|${doc.modifiedAt}|${doc.fileSizeBytes}"
     }
 
-    // Frame-1 synchronous L1 memory lookup (zero disk reads, zero placeholder flash)
+    // Frame-1 synchronous L1 memory lookup (zero disk reads, zero SHA-256, zero placeholder flash)
     val initialThumb = remember(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
         if (!skipRender) {
             renderCache.getCachedThumbnail(
@@ -118,18 +127,15 @@ fun PdfThumbnailBox(
     var loaded by remember(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
         mutableStateOf(skipRender || initialThumb != null)
     }
-    // Only animate alpha for fresh async loads (L2 disk or PdfRenderer); L1 hits stay at 1f with zero Animatable.
-    var fromMemoryCache by remember(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
-        mutableStateOf(initialThumb != null)
-    }
-    var revealed by remember(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
-        mutableStateOf(initialThumb != null)
+    // Only animate fresh PdfRenderer renders; L1 memory and L2 disk hits appear immediately at alpha 1f.
+    var animateReveal by remember(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
+        mutableStateOf(false)
     }
 
     LaunchedEffect(cacheKey, pageIndex, thumbWidthPx, thumbHeightPx, skipRender) {
         if (loaded) return@LaunchedEffect
 
-        // 1. Fast L2 disk cache check immediately (even during scroll) so seen PDFs never stall on fling.
+        // 1. Fast L2 disk cache check on its own isolated lane (never stalled behind PdfRenderer).
         val diskHit = renderCache.loadDiskThumbnail(
             pathOrUri = cacheKeyPath,
             pageIndex = pageIndex,
@@ -140,15 +146,19 @@ fun PdfThumbnailBox(
         )
         if (diskHit != null) {
             bitmap = diskHit
+            animateReveal = false
             loaded = true
-            revealed = true
             return@LaunchedEffect
         }
 
-        // 2. Defer expensive native PdfRenderer work until active fling scroll settles (~120ms idle).
-        while (isScrollInProgress()) {
-            snapshotFlow { isScrollInProgress() }.first { !it }
-            delay(120L)
+        // 2. Defer expensive uncached native PdfRenderer work until active fling scroll settles.
+        if (waitForScrollSettle != null) {
+            waitForScrollSettle()
+        } else {
+            while (isScrollInProgress()) {
+                snapshotFlow { isScrollInProgress() }.first { !it }
+                delay(90L)
+            }
         }
 
         val rendered = renderCache.renderThumbnail(
@@ -159,23 +169,19 @@ fun PdfThumbnailBox(
             fileSizeBytes = doc.fileSizeBytes,
             targetHeightPx = thumbHeightPx
         )
+        animateReveal = rendered != null
         bitmap = rendered
         loaded = true
-        if (rendered != null) {
-            revealed = true
-        }
     }
 
     val imageBitmap = remember(bitmap) {
         bitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
-    val alphaAnim = remember(cacheKey, fromMemoryCache) {
-        if (fromMemoryCache) null else Animatable(0f)
+    val alphaAnim = remember(cacheKey, animateReveal) {
+        if (animateReveal) Animatable(0f) else null
     }
-    LaunchedEffect(revealed, fromMemoryCache) {
-        if (!fromMemoryCache && revealed && alphaAnim != null) {
-            alphaAnim.animateTo(1f, animationSpec = tween(durationMillis = 120))
-        }
+    LaunchedEffect(alphaAnim) {
+        alphaAnim?.animateTo(1f, animationSpec = tween(durationMillis = 140))
     }
 
     val isDark = LocalDeloDarkTheme.current
@@ -183,9 +189,9 @@ fun PdfThumbnailBox(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(ThumbShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, thumbBorderColor, RoundedCornerShape(10.dp)),
+            .border(1.dp, thumbBorderColor, ThumbShape),
         contentAlignment = Alignment.Center
     ) {
         if (imageBitmap != null) {
@@ -208,7 +214,7 @@ fun PdfThumbnailBox(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f))
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f))
             )
         } else {
             Icon(
@@ -248,7 +254,7 @@ fun PdfThumbnailBox(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
-                    .background(Color(0xC7151923), RoundedCornerShape(6.dp))
+                    .background(PdfCornerTagBg, PdfCornerTagShape)
                     .padding(horizontal = 5.dp, vertical = 1.dp)
             ) {
                 Text(
@@ -338,7 +344,7 @@ internal fun PdfRowContainer(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(16.dp),
+    shape: RoundedCornerShape = DefaultRowShape,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalDeloDarkTheme.current
@@ -382,7 +388,8 @@ fun PdfListItemCard(
     onShareClick: () -> Unit = {},
     metaText: String? = null,
     pageBadgeText: String? = null,
-    isScrollInProgress: () -> Boolean = { false }
+    isScrollInProgress: () -> Boolean = { false },
+    waitForScrollSettle: (suspend () -> Unit)? = null
 ) {
     val isDark = LocalDeloDarkTheme.current
     PdfRowContainer(
@@ -406,7 +413,8 @@ fun PdfListItemCard(
                     modifier = Modifier.fillMaxSize(),
                     thumbWidthPx = PdfRenderCache.LIST_THUMB_WIDTH_PX,
                     thumbHeightPx = PdfRenderCache.LIST_THUMB_HEIGHT_PX,
-                    isScrollInProgress = isScrollInProgress
+                    isScrollInProgress = isScrollInProgress,
+                    waitForScrollSettle = waitForScrollSettle
                 )
                 if (isSelectionMode) {
                     Icon(
@@ -439,7 +447,7 @@ fun PdfListItemCard(
                         Icon(
                             imageVector = Icons.Filled.Star,
                             contentDescription = "Favorite",
-                            tint = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
+                            tint = if (isDark) StarAmberDark else StarAmberLight,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -461,13 +469,13 @@ fun PdfListItemCard(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                     }
                     val badgeFg = if (doc.isPasswordProtected) {
-                        if (isDark) Color(0xFFFCA5A5) else LockedBadgeRed
+                        if (isDark) LockedBadgeFgDark else LockedBadgeRed
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     }
                     Box(
                         modifier = Modifier
-                            .background(badgeBg, RoundedCornerShape(6.dp))
+                            .background(badgeBg, BadgeShape)
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(

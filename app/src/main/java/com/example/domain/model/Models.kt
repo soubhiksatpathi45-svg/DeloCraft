@@ -97,6 +97,54 @@ enum class ScalingOption(val label: String) {
     FILL_PAGE("Fill Page")
 }
 
+enum class WatermarkPlacement(val label: String) {
+    CENTER("Center"),
+    TOP_CENTER("Top-Center"),
+    TILED("Tiled")
+}
+
+enum class WatermarkPageScope(val label: String) {
+    ALL_PAGES("All Pages"),
+    FIRST_PAGE_ONLY("First Page Only")
+}
+
+@Immutable
+@Serializable
+data class PaperWatermarkConfig(
+    val enabled: Boolean = false,
+    val logoPath: String? = null,
+    val opacityPercent: Int = DEFAULT_OPACITY_PERCENT,
+    val sizePercent: Int = DEFAULT_SIZE_PERCENT,
+    val grayscaleWashout: Boolean = true,
+    val placement: WatermarkPlacement = WatermarkPlacement.CENTER,
+    val pageScope: WatermarkPageScope = WatermarkPageScope.ALL_PAGES
+) {
+    val isActive: Boolean
+        get() = enabled && !logoPath.isNullOrBlank()
+
+    fun shouldApplyToPage(pageIndexZeroBased: Int): Boolean {
+        if (!isActive) return false
+        return when (pageScope) {
+            WatermarkPageScope.ALL_PAGES -> true
+            WatermarkPageScope.FIRST_PAGE_ONLY -> pageIndexZeroBased == 0
+        }
+    }
+
+    fun sanitized(): PaperWatermarkConfig = copy(
+        opacityPercent = opacityPercent.coerceIn(MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT),
+        sizePercent = sizePercent.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)
+    )
+
+    companion object {
+        const val MIN_OPACITY_PERCENT = 5
+        const val MAX_OPACITY_PERCENT = 40
+        const val DEFAULT_OPACITY_PERCENT = 12
+        const val MIN_SIZE_PERCENT = 20
+        const val MAX_SIZE_PERCENT = 70
+        const val DEFAULT_SIZE_PERCENT = 40
+    }
+}
+
 enum class PagesPerSheetPreset(
     val label: String,
     val cols: Int,
@@ -253,7 +301,8 @@ data class ConversionConfig(
     val sheetOrder: SheetOrderOption = SheetOrderOption.HORIZONTAL,
     val cellGapMm: Float = 4f,
     val password: String? = null,
-    val reduceSizeFurther: Boolean = false
+    val reduceSizeFurther: Boolean = false,
+    val watermark: PaperWatermarkConfig = PaperWatermarkConfig()
 ) {
     val effectiveCols: Int
         get() = if (pagesPerSheet == PagesPerSheetPreset.CUSTOM) sheetCustomCols.coerceIn(1, 6) else pagesPerSheet.cols
@@ -331,5 +380,6 @@ data class AppPreferences(
     val defaultReaderScrollMode: ReaderScrollMode = ReaderScrollMode.VERTICAL,
     val isGridView: Boolean = false,
     val recentSearches: List<String> = emptyList(),
-    val performanceMode: PerformanceMode = PerformanceMode.AUTO
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO,
+    val paperWatermark: PaperWatermarkConfig = PaperWatermarkConfig()
 )

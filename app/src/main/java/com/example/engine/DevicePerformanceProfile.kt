@@ -112,8 +112,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 8L * 1024L * 1024L,
                     maxParallelWorkers = 1,
                     reducedGlassEffects = true,
-                    splashDurationMs = 680L,
-                    navTransitionDurationMs = 150
+                    splashDurationMs = 780L,
+                    navTransitionDurationMs = 290
                 )
             } else {
                 val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(memoryClassMb * 1024)
@@ -137,8 +137,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 24L * 1024L * 1024L,
                     maxParallelWorkers = cpuCores.coerceIn(2, 4),
                     reducedGlassEffects = false,
-                    splashDurationMs = 980L,
-                    navTransitionDurationMs = 210
+                    splashDurationMs = 1050L,
+                    navTransitionDurationMs = 380
                 )
             }
         }

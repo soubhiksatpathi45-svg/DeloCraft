@@ -13,6 +13,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -270,9 +271,12 @@ fun PdfToolsScreen(
                         AnimatedContent(
                             targetState = activeTool,
                             transitionSpec = {
-                                (fadeIn(tween(220, easing = DeloMotion.AppleEase)) +
-                                    scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = DeloMotion.AppleEase)))
-                                    .togetherWith(fadeOut(tween(150, easing = DeloMotion.AppleEase)))
+                                (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
+                                    scaleIn(initialScale = 0.965f, animationSpec = tween(310, easing = DeloMotion.SilkEase)))
+                                    .togetherWith(
+                                        fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
+                                            scaleOut(targetScale = 0.975f, animationSpec = tween(220, easing = DeloMotion.AppleEase))
+                                    )
                             },
                             label = "pdf_tool_tab_transition"
                         ) { tool ->
@@ -1477,7 +1481,13 @@ private fun PagesPerSheetToolView(
             }
         }
 
-        AnimatedVisibility(visible = isProcessing && progressTotal > 0) {
+        AnimatedVisibility(
+            visible = isProcessing && progressTotal > 0,
+            enter = expandVertically(tween(260, easing = DeloMotion.SilkEase)) +
+                fadeIn(tween(220, easing = DeloMotion.SilkEase)),
+            exit = shrinkVertically(tween(220, easing = DeloMotion.AppleEase)) +
+                fadeOut(tween(180, easing = DeloMotion.AppleEase))
+        ) {
             val targetProgress = (progressCurrent.toFloat() / progressTotal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
             val smoothProgress by animateFloatAsState(
                 targetValue = targetProgress,

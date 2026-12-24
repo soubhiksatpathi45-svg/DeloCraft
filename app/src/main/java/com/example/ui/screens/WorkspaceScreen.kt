@@ -356,8 +356,8 @@ fun WorkspaceScreen(
                                     AnimatedContent(
                                         targetState = ctaLabel,
                                         transitionSpec = {
-                                            fadeIn(tween(180, easing = DeloMotion.AppleEase))
-                                                .togetherWith(fadeOut(tween(130, easing = DeloMotion.AppleEase)))
+                                            fadeIn(tween(260, easing = DeloMotion.SilkEase))
+                                                .togetherWith(fadeOut(tween(180, easing = DeloMotion.AppleEase)))
                                         },
                                         label = "workspace_cta_label"
                                     ) { labelText ->
@@ -434,14 +434,10 @@ fun WorkspaceScreen(
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(
-                                        if (!isDragging) {
-                                            Modifier.animateItem(
-                                                fadeInSpec = tween(200, easing = DeloMotion.AppleEase),
-                                                placementSpec = DeloMotion.snappySpring(),
-                                                fadeOutSpec = tween(150, easing = DeloMotion.AppleEase)
-                                            )
-                                        } else Modifier
+                                    .animateItem(
+                                        fadeInSpec = tween(260, easing = DeloMotion.SilkEase),
+                                        placementSpec = if (isDragging) null else DeloMotion.snappySpring(),
+                                        fadeOutSpec = tween(180, easing = DeloMotion.AppleEase)
                                     )
                                     .zIndex(if (isDragging) 10f else 0f)
                                     .graphicsLayer {

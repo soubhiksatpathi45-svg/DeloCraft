@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -616,8 +617,9 @@ fun ImageEditorScreen(
                     AnimatedContent(
                         targetState = mode,
                         transitionSpec = {
-                            fadeIn(tween(170, easing = DeloMotion.AppleEase)) togetherWith
-                                fadeOut(tween(120, easing = DeloMotion.AppleEase))
+                            (fadeIn(tween(260, easing = DeloMotion.SilkEase)) +
+                                slideInVertically(tween(280, easing = DeloMotion.SilkEase)) { it / 8 }) togetherWith
+                                fadeOut(tween(180, easing = DeloMotion.AppleEase))
                         },
                         label = "editor_bottom_mode"
                     ) { activeMode ->

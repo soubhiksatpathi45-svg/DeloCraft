@@ -158,37 +158,39 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val silkEase = remember { DeloMotion.SilkEase }
                 val appleLaunchEase = remember { DeloMotion.AppleEase }
+                val popMs = (navMs * 0.90f).toInt()
                 NavHost(
                     navController = navController,
                     startDestination = DeloRoute.Splash,
                     enterTransition = {
-                        fadeIn(tween(navMs, easing = appleLaunchEase)) +
-                            scaleIn(tween(navMs, easing = appleLaunchEase), initialScale = 0.975f) +
-                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 16 }
+                        fadeIn(tween((navMs * 0.72f).toInt(), easing = silkEase)) +
+                            scaleIn(tween(navMs, easing = silkEase), initialScale = 0.96f) +
+                            slideInHorizontally(tween(navMs, easing = silkEase)) { it / 3 }
                     },
                     exitTransition = {
-                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase)) +
-                            scaleOut(tween((navMs * 0.90f).toInt(), easing = appleLaunchEase), targetScale = 0.985f) +
-                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 20 }
+                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase), targetAlpha = 0.35f) +
+                            scaleOut(tween(navMs, easing = silkEase), targetScale = 0.94f) +
+                            slideOutHorizontally(tween(navMs, easing = silkEase)) { -it / 6 }
                     },
                     popEnterTransition = {
-                        fadeIn(tween(navMs, easing = appleLaunchEase)) +
-                            scaleIn(tween(navMs, easing = appleLaunchEase), initialScale = 0.985f) +
-                            slideInHorizontally(tween(navMs, easing = appleLaunchEase)) { -it / 20 }
+                        fadeIn(tween((popMs * 0.85f).toInt(), easing = silkEase), initialAlpha = 0.35f) +
+                            scaleIn(tween(popMs, easing = silkEase), initialScale = 0.94f) +
+                            slideInHorizontally(tween(popMs, easing = silkEase)) { -it / 6 }
                     },
                     popExitTransition = {
-                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase)) +
-                            scaleOut(tween((navMs * 0.90f).toInt(), easing = appleLaunchEase), targetScale = 0.975f) +
-                            slideOutHorizontally(tween(navMs, easing = appleLaunchEase)) { it / 16 }
+                        fadeOut(tween((popMs * 0.75f).toInt(), easing = appleLaunchEase)) +
+                            scaleOut(tween(popMs, easing = silkEase), targetScale = 0.96f) +
+                            slideOutHorizontally(tween(popMs, easing = silkEase)) { it / 3 }
                     }
                 ) {
                     composable<DeloRoute.Splash>(
-                        enterTransition = { fadeIn(tween(120, easing = appleLaunchEase)) },
+                        enterTransition = { fadeIn(tween(180, easing = silkEase)) },
                         exitTransition = {
-                            fadeOut(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
+                            fadeOut(tween((navMs * 1.25f).toInt(), easing = silkEase)) +
                                 scaleOut(
-                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
+                                    animationSpec = tween((navMs * 1.25f).toInt(), easing = silkEase),
                                     targetScale = 1.07f
                                 )
                         }

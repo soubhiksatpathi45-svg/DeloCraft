@@ -19,39 +19,39 @@ object DeloMotion {
     val AppleEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val SilkEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
-    fun <T> liquidSpring(stiffness: Float = Spring.StiffnessMediumLow) = spring<T>(
-        dampingRatio = 0.86f,
+    fun <T> liquidSpring(stiffness: Float = 280f) = spring<T>(
+        dampingRatio = 0.80f,
         stiffness = stiffness
     )
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.90f,
-        stiffness = 700f
+        dampingRatio = 0.78f,
+        stiffness = 360f
     )
 
     fun <T> pressSpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1800f
+        dampingRatio = 0.68f,
+        stiffness = 420f
     )
 
-    fun <T> smoothTween(durationMs: Int = 220) = tween<T>(
+    fun <T> smoothTween(durationMs: Int = 320) = tween<T>(
         durationMillis = durationMs,
-        easing = AppleEase
+        easing = SilkEase
     )
 
     fun topBarEnter(): EnterTransition =
-        fadeIn(tween(220, easing = AppleEase)) +
-            slideInVertically(tween(240, easing = AppleEase)) { -it / 2 }
+        fadeIn(tween(300, easing = SilkEase)) +
+            slideInVertically(tween(340, easing = SilkEase)) { -it * 2 / 3 }
 
     fun topBarExit(): ExitTransition =
-        fadeOut(tween(180, easing = AppleEase)) +
-            slideOutVertically(tween(200, easing = AppleEase)) { -it / 2 }
+        fadeOut(tween(220, easing = AppleEase)) +
+            slideOutVertically(tween(260, easing = AppleEase)) { -it * 2 / 3 }
 
     fun bottomBarEnter(): EnterTransition =
-        fadeIn(tween(220, easing = AppleEase)) +
-            slideInVertically(tween(240, easing = AppleEase)) { it / 2 }
+        fadeIn(tween(300, easing = SilkEase)) +
+            slideInVertically(tween(340, easing = SilkEase)) { it * 2 / 3 }
 
     fun bottomBarExit(): ExitTransition =
-        fadeOut(tween(180, easing = AppleEase)) +
-            slideOutVertically(tween(200, easing = AppleEase)) { it / 2 }
+        fadeOut(tween(220, easing = AppleEase)) +
+            slideOutVertically(tween(260, easing = AppleEase)) { it * 2 / 3 }
 }

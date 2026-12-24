@@ -6,15 +6,19 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.CompressionTier
 import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ReaderScrollMode
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.WatermarkPageScope
+import com.example.domain.model.WatermarkPlacement
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -33,6 +37,13 @@ class PreferencesRepository(private val context: Context) {
         val IS_GRID_VIEW = booleanPreferencesKey("is_grid_view")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_json")
         val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
+        val WATERMARK_ENABLED = booleanPreferencesKey("paper_watermark_enabled")
+        val WATERMARK_LOGO_PATH = stringPreferencesKey("paper_watermark_logo_path")
+        val WATERMARK_OPACITY = intPreferencesKey("paper_watermark_opacity")
+        val WATERMARK_SIZE = intPreferencesKey("paper_watermark_size")
+        val WATERMARK_GRAYSCALE = booleanPreferencesKey("paper_watermark_grayscale")
+        val WATERMARK_PLACEMENT = stringPreferencesKey("paper_watermark_placement")
+        val WATERMARK_PAGE_SCOPE = stringPreferencesKey("paper_watermark_page_scope")
     }
 
     val preferences: Flow<AppPreferences> = context.dataStore.data
@@ -58,7 +69,20 @@ class PreferencesRepository(private val context: Context) {
             isGridView = prefs[Keys.IS_GRID_VIEW] ?: false,
             recentSearches = recentSearches,
             performanceMode = prefs[Keys.PERFORMANCE_MODE]?.let { runCatching { PerformanceMode.valueOf(it) }.getOrNull() }
-                ?: PerformanceMode.AUTO
+                ?: PerformanceMode.AUTO,
+            paperWatermark = PaperWatermarkConfig(
+                enabled = prefs[Keys.WATERMARK_ENABLED] ?: false,
+                logoPath = prefs[Keys.WATERMARK_LOGO_PATH]?.takeIf { it.isNotBlank() },
+                opacityPercent = (prefs[Keys.WATERMARK_OPACITY] ?: PaperWatermarkConfig.DEFAULT_OPACITY_PERCENT)
+                    .coerceIn(PaperWatermarkConfig.MIN_OPACITY_PERCENT, PaperWatermarkConfig.MAX_OPACITY_PERCENT),
+                sizePercent = (prefs[Keys.WATERMARK_SIZE] ?: PaperWatermarkConfig.DEFAULT_SIZE_PERCENT)
+                    .coerceIn(PaperWatermarkConfig.MIN_SIZE_PERCENT, PaperWatermarkConfig.MAX_SIZE_PERCENT),
+                grayscaleWashout = prefs[Keys.WATERMARK_GRAYSCALE] ?: true,
+                placement = prefs[Keys.WATERMARK_PLACEMENT]?.let { runCatching { WatermarkPlacement.valueOf(it) }.getOrNull() }
+                    ?: WatermarkPlacement.CENTER,
+                pageScope = prefs[Keys.WATERMARK_PAGE_SCOPE]?.let { runCatching { WatermarkPageScope.valueOf(it) }.getOrNull() }
+                    ?: WatermarkPageScope.ALL_PAGES
+            )
         )
     }
 
@@ -105,5 +129,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPerformanceMode(mode: PerformanceMode) {
         context.dataStore.edit { it[Keys.PERFORMANCE_MODE] = mode.name }
+    }
+
+    suspend fun updatePaperWatermark(config: PaperWatermarkConfig) {
+        val clean = config.sanitized()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WATERMARK_ENABLED] = clean.enabled && !clean.logoPath.isNullOrBlank()
+            if (clean.logoPath.isNullOrBlank()) {
+                prefs.remove(Keys.WATERMARK_LOGO_PATH)
+            } else {
+                prefs[Keys.WATERMARK_LOGO_PATH] = clean.logoPath
+            }
+            prefs[Keys.WATERMARK_OPACITY] = clean.opacityPercent
+            prefs[Keys.WATERMARK_SIZE] = clean.sizePercent
+            prefs[Keys.WATERMARK_GRAYSCALE] = clean.grayscaleWashout
+            prefs[Keys.WATERMARK_PLACEMENT] = clean.placement.name
+            prefs[Keys.WATERMARK_PAGE_SCOPE] = clean.pageScope.name
+        }
     }
 }
