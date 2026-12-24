@@ -13,25 +13,33 @@ import androidx.compose.animation.slideOutVertically
 
 /**
  * Centralized hardware-friendly motion tokens tuned for 60–120fps smoothness
- * across flagship and budget Android phones without bouncy frame overshoot.
+ * with responsive, Apple-inspired bouncy spring physics.
  */
 object DeloMotion {
     val AppleEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val SilkEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
+    fun <T> bouncySpring(
+        dampingRatio: Float = 0.50f,
+        stiffness: Float = 360f
+    ) = spring<T>(
+        dampingRatio = dampingRatio,
+        stiffness = stiffness
+    )
+
     fun <T> liquidSpring(stiffness: Float = 280f) = spring<T>(
-        dampingRatio = 0.80f,
+        dampingRatio = 0.62f,
         stiffness = stiffness
     )
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.78f,
-        stiffness = 360f
+        dampingRatio = 0.56f,
+        stiffness = 380f
     )
 
     fun <T> pressSpring() = spring<T>(
-        dampingRatio = 0.68f,
-        stiffness = 420f
+        dampingRatio = 0.46f,
+        stiffness = 460f
     )
 
     fun <T> smoothTween(durationMs: Int = 320) = tween<T>(
@@ -40,18 +48,18 @@ object DeloMotion {
     )
 
     fun topBarEnter(): EnterTransition =
-        fadeIn(tween(300, easing = SilkEase)) +
-            slideInVertically(tween(340, easing = SilkEase)) { -it * 2 / 3 }
+        fadeIn(tween(240, easing = SilkEase)) +
+            slideInVertically(spring(dampingRatio = 0.68f, stiffness = 340f)) { -it * 2 / 3 }
 
     fun topBarExit(): ExitTransition =
-        fadeOut(tween(220, easing = AppleEase)) +
-            slideOutVertically(tween(260, easing = AppleEase)) { -it * 2 / 3 }
+        fadeOut(tween(200, easing = AppleEase)) +
+            slideOutVertically(tween(240, easing = AppleEase)) { -it * 2 / 3 }
 
     fun bottomBarEnter(): EnterTransition =
-        fadeIn(tween(300, easing = SilkEase)) +
-            slideInVertically(tween(340, easing = SilkEase)) { it * 2 / 3 }
+        fadeIn(tween(240, easing = SilkEase)) +
+            slideInVertically(spring(dampingRatio = 0.66f, stiffness = 320f)) { it * 2 / 3 }
 
     fun bottomBarExit(): ExitTransition =
-        fadeOut(tween(220, easing = AppleEase)) +
-            slideOutVertically(tween(260, easing = AppleEase)) { it * 2 / 3 }
+        fadeOut(tween(200, easing = AppleEase)) +
+            slideOutVertically(tween(240, easing = AppleEase)) { it * 2 / 3 }
 }

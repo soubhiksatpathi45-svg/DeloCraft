@@ -114,16 +114,16 @@ fun ConversionSuccessScreen(
         launch {
             checkScale.animateTo(
                 targetValue = 1f,
-                animationSpec = DeloMotion.liquidSpring(stiffness = Spring.StiffnessMediumLow)
+                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.44f, stiffness = 320f)
             )
         }
         launch {
-            delay(70)
-            contentAlpha.animateTo(1f, DeloMotion.smoothTween(280))
+            delay(60)
+            contentAlpha.animateTo(1f, DeloMotion.smoothTween(260))
         }
         launch {
-            delay(70)
-            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = Spring.StiffnessMediumLow))
+            delay(60)
+            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = 280f))
         }
     }
 

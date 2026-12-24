@@ -32,7 +32,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -146,6 +149,8 @@ fun ToolsHubScreen(
                 val popularRows = remember(columns) { PopularTools.chunked(columns) }
                 val editRows = remember(columns) { EditTools.chunked(columns) }
 
+                val revealedRowKeys = remember { mutableStateOf(emptySet<String>()) }
+
                 LazyColumn(
                     modifier = Modifier
                         .widthIn(max = 1160.dp)
@@ -160,9 +165,12 @@ fun ToolsHubScreen(
                         ToolSectionHeader("Convert")
                     }
                     items(convertRows.size, key = { "conv_row_$it" }) { rowIdx ->
+                        val rowKey = "conv_row_$rowIdx"
                         ToolGridRow(
                             tools = convertRows[rowIdx],
                             columns = columns,
+                            playEntrance = rowKey !in revealedRowKeys.value,
+                            onEntrancePlayed = { revealedRowKeys.value = revealedRowKeys.value + rowKey },
                             onSelect = controller.launchTool
                         )
                     }
@@ -173,9 +181,12 @@ fun ToolsHubScreen(
                         ToolSectionHeader("Popular")
                     }
                     items(popularRows.size, key = { "pop_row_$it" }) { rowIdx ->
+                        val rowKey = "pop_row_$rowIdx"
                         ToolGridRow(
                             tools = popularRows[rowIdx],
                             columns = columns,
+                            playEntrance = rowKey !in revealedRowKeys.value,
+                            onEntrancePlayed = { revealedRowKeys.value = revealedRowKeys.value + rowKey },
                             onSelect = controller.launchTool
                         )
                     }
@@ -186,9 +197,12 @@ fun ToolsHubScreen(
                         ToolSectionHeader("Edit")
                     }
                     items(editRows.size, key = { "edit_row_$it" }) { rowIdx ->
+                        val rowKey = "edit_row_$rowIdx"
                         ToolGridRow(
                             tools = editRows[rowIdx],
                             columns = columns,
+                            playEntrance = rowKey !in revealedRowKeys.value,
+                            onEntrancePlayed = { revealedRowKeys.value = revealedRowKeys.value + rowKey },
                             onSelect = controller.launchTool
                         )
                     }
@@ -215,25 +229,31 @@ private fun ToolSectionHeader(title: String) {
 private fun ToolGridRow(
     tools: List<DeloToolId>,
     columns: Int,
+    playEntrance: Boolean,
+    onEntrancePlayed: () -> Unit,
     onSelect: (DeloToolId) -> Unit
 ) {
-    val reducedEffects = com.example.ui.theme.LocalReducedGlassEffects.current
-    val rowModifier = if (reducedEffects) {
-        Modifier.fillMaxWidth()
-    } else {
-        val reveal = remember { Animatable(0f) }
-        LaunchedEffect(Unit) {
-            reveal.animateTo(1f, DeloMotion.smoothTween(220))
+    val reveal = remember { Animatable(if (playEntrance) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (playEntrance && reveal.value < 1f) {
+            onEntrancePlayed()
+            reveal.animateTo(
+                targetValue = 1f,
+                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.56f, stiffness = 340f)
+            )
         }
-        Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = reveal.value
-                translationY = (1f - reveal.value) * 12f * density
-            }
     }
     Row(
-        modifier = rowModifier,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val v = reveal.value
+                alpha = v.coerceIn(0f, 1f)
+                val s = 0.90f + 0.10f * v.coerceIn(0f, 1.15f)
+                scaleX = s
+                scaleY = s
+                translationY = (1f - v.coerceIn(0f, 1.15f)) * 16f * density
+            },
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         for (i in 0 until columns) {

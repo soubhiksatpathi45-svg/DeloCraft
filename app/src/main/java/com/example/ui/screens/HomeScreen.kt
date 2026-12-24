@@ -172,8 +172,8 @@ import com.example.ui.theme.LocalReducedGlassEffects
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 
 private val AppleRowPlacementSpring = spring<IntOffset>(
-    dampingRatio = 0.78f,
-    stiffness = 320f
+    dampingRatio = 0.62f,
+    stiffness = 300f
 )
 private val AppleRowFadeInSpec = tween<Float>(durationMillis = 280, easing = DeloMotion.SilkEase)
 private val AppleRowFadeOutSpec = tween<Float>(durationMillis = 200, easing = DeloMotion.AppleEase)
@@ -1337,7 +1337,7 @@ private fun HomeQuickToolsGrid(
             onEntrancePlayed()
             entranceProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 480, easing = DeloMotion.SilkEase)
+                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.54f, stiffness = 290f)
             )
         }
     }
@@ -1351,19 +1351,19 @@ private fun HomeQuickToolsGrid(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 rowItems.forEachIndexed { colIndex, tool ->
-                    val stagger = ((rowIndex * columns + colIndex) * 0.055f).coerceAtMost(0.45f)
+                    val stagger = ((rowIndex * columns + colIndex) * 0.045f).coerceAtMost(0.38f)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 2.dp)
                             .graphicsLayer {
-                                val p = ((entranceProgress.value - stagger) / (1f - stagger)).coerceIn(0f, 1f)
-                                val eased = p * p * (3f - 2f * p)
-                                alpha = eased
-                                val s = 0.88f + 0.12f * eased
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - eased) * 16f * density
+                                val raw = (entranceProgress.value - stagger) / (1f - stagger)
+                                val clamped = raw.coerceIn(0f, 1f)
+                                val bounceScale = 0.84f + 0.16f * raw.coerceIn(0f, 1.18f)
+                                alpha = clamped * clamped * (3f - 2f * clamped)
+                                scaleX = bounceScale
+                                scaleY = bounceScale
+                                translationY = (1f - raw.coerceIn(0f, 1.15f)) * 18f * density
                             },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {

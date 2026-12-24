@@ -222,8 +222,8 @@ fun LiquidGlassCard(
     val scaleState = if (isInteractive) {
         animateFloatAsState(
             targetValue = when {
-                pressed -> 0.97f
-                focused || hovered -> 1.015f
+                pressed -> 0.94f
+                focused || hovered -> 1.02f
                 else -> 1f
             },
             animationSpec = DeloMotion.pressSpring(),
@@ -418,8 +418,8 @@ fun LiquidGlassCircleWell(
 
     val scaleState = animateFloatAsState(
         targetValue = when {
-            pressed -> 0.93f
-            focused || hovered -> 1.05f
+            pressed -> 0.88f
+            focused || hovered -> 1.07f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
@@ -565,8 +565,8 @@ fun LiquidGlassBottomBar(
     var orbFocused by remember { mutableStateOf(false) }
     val orbScale by animateFloatAsState(
         targetValue = when {
-            orbPressed -> 0.89f
-            orbFocused || orbHovered -> 1.06f
+            orbPressed -> 0.85f
+            orbFocused || orbHovered -> 1.08f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
@@ -851,8 +851,8 @@ private fun RailNavItem(
     )
     val iconScale by animateFloatAsState(
         targetValue = when {
-            pressed -> 0.88f
-            selected -> 1.08f
+            pressed -> 0.82f
+            selected -> 1.12f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
@@ -934,8 +934,8 @@ private fun BottomNavTabItem(
     )
     val tabScale by animateFloatAsState(
         targetValue = when {
-            pressed -> 0.90f
-            selected -> 1.06f
+            pressed -> 0.82f
+            selected -> 1.12f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
@@ -976,9 +976,10 @@ private fun BottomNavTabItem(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = pillProgress
-                        scaleX = 0.60f + 0.40f * pillProgress
-                        scaleY = 0.85f + 0.15f * pillProgress
+                        val clamped = pillProgress.coerceIn(0f, 1f)
+                        alpha = clamped
+                        scaleX = (0.58f + 0.42f * pillProgress).coerceAtLeast(0.1f)
+                        scaleY = (0.82f + 0.18f * pillProgress).coerceAtLeast(0.1f)
                     }
                     .background(
                         color = activeColor.copy(alpha = if (isDark) 0.20f else 0.12f),

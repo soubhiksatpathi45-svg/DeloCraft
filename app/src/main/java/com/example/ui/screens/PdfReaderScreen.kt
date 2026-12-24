@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -363,8 +364,8 @@ fun PdfReaderScreen(
                             onDoubleTap = {
                                 scope.launch {
                                     if (zoomAnim.value > 1.2f) {
-                                        launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
-                                        launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
+                                        launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                        launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
                                     } else {
                                         zoomAnim.animateTo(2.4f, DeloMotion.snappySpring())
                                     }
@@ -397,7 +398,7 @@ fun PdfReaderScreen(
                 val contentMod = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val z = zoomAnim.value
+                        val z = zoomAnim.value.coerceAtLeast(1f)
                         val p = panAnim.value
                         scaleX = z
                         scaleY = z
@@ -483,7 +484,7 @@ fun PdfReaderScreen(
                     exit = DeloMotion.topBarExit(),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = resetChipTopPadding, end = 16.dp)
+                        .padding(top = resetChipTopPadding.coerceAtLeast(statusBarTop + 8.dp), end = 16.dp)
                 ) {
                     val zoomLabel by remember {
                         derivedStateOf { "${String.format(Locale.US, "%.1f", zoomAnim.value)}× Reset" }
@@ -491,8 +492,8 @@ fun PdfReaderScreen(
                     Surface(
                         onClick = {
                             scope.launch {
-                                launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
-                                launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
+                                launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
                             }
                         },
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.94f),
@@ -559,8 +560,8 @@ fun PdfReaderScreen(
                                     ReaderScrollMode.VERTICAL
                                 }
                                 scope.launch {
-                                    launch { zoomAnim.animateTo(1f, DeloMotion.snappySpring()) }
-                                    launch { panAnim.animateTo(Offset.Zero, DeloMotion.snappySpring()) }
+                                    launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                    launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
                                 }
                             },
                             modifier = Modifier.testTag("reader_scroll_toggle")

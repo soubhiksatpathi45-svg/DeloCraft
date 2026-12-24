@@ -114,7 +114,7 @@ fun SplashScreen(
                 beamAlpha.animateTo(0f, tween(140, easing = CrispSnap))
             }
             launch { heroAlpha.animateTo(1f, tween(170, easing = CrispSnap)) }
-            launch { heroScale.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 360f)) }
+            launch { heroScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 340f)) }
             launch { heroRotZ.animateTo(0f, tween(260, easing = KineticOut)) }
             launch { heroLiftY.animateTo(0f, tween(260, easing = KineticOut)) }
 
@@ -133,7 +133,7 @@ fun SplashScreen(
             }
             launch {
                 delay(190)
-                paperclip.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                paperclip.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 360f))
             }
 
             launch {
@@ -176,7 +176,7 @@ fun SplashScreen(
             launch {
                 heroScale.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 270f)
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 290f)
                 )
             }
             launch {
@@ -227,14 +227,14 @@ fun SplashScreen(
                 delay(275)
                 paperclip.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 340f)
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = 360f)
                 )
             }
             // Subtle tactile micro-pulse right when the paperclip locks onto the corner
             launch {
                 delay(330)
-                heroPulse.animateTo(1.045f, tween(110, easing = KineticOut))
-                heroPulse.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 360f))
+                heroPulse.animateTo(1.06f, tween(110, easing = KineticOut))
+                heroPulse.animateTo(1f, spring(dampingRatio = 0.50f, stiffness = 340f))
             }
 
             // Single diagonal liquid-glass sheen sweep
@@ -250,7 +250,7 @@ fun SplashScreen(
             }
             launch {
                 delay(250)
-                wordmarkY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 280f))
+                wordmarkY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 290f))
             }
             launch {
                 delay(250)
