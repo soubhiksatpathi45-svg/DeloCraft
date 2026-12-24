@@ -72,7 +72,17 @@ jobs:
             echo "Debug keystore already exists at ./debug.keystore"
           elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
             echo "Restoring persistent debug keystore from DEBUG_KEYSTORE_BASE64 secret..."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > ./debug.keystore
+            CLEAN_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | sed '1s/^\xEF\xBB\xBF//' | tr -d '[:space:]')"
+            if ! printf '%s' "$CLEAN_B64" | base64 -d > ./debug.keystore; then
+              echo "ERROR: DEBUG_KEYSTORE_BASE64 is not valid base64 (it may be truncated or include extra text like a shell prompt or filename)."
+              echo "Fix: download keystore.txt cleanly with 'cloudshell download keystore.txt', select all -> copy, and update the secret."
+              exit 1
+            fi
+            if ! "${JAVA_HOME}/bin/keytool" -list -keystore ./debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "ERROR: Decoded DEBUG_KEYSTORE_BASE64 is not a valid keystore with alias 'androiddebugkey' and password 'android'."
+              exit 1
+            fi
+            echo "Verified persistent debug keystore (alias: androiddebugkey)."
           else
             KEYTOOL="${JAVA_HOME}/bin/keytool"
             if [ ! -x "$KEYTOOL" ]; then
