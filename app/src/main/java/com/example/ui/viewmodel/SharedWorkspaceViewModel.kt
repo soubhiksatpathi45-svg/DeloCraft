@@ -355,6 +355,7 @@ class SharedWorkspaceViewModel(
                     isCreatedByApp = true
                 )
                 _conversionState.value = ConversionProgressState(isConverting = false)
+                activeConversionJob = null
                 clearWorkspace()
                 onSuccess(savedDoc)
             }.onFailure { err ->

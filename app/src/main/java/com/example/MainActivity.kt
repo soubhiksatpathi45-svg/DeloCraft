@@ -254,7 +254,9 @@ class MainActivity : ComponentActivity() {
                             homeViewModel = homeViewModel,
                             workspaceViewModel = workspaceViewModel,
                             onNavigateToGallery = {
-                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false))
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToCamera = { idCardMode ->
                                 navController.navigate(
@@ -262,27 +264,41 @@ class MainActivity : ComponentActivity() {
                                         appendMode = false,
                                         startInIdCardMode = idCardMode
                                     )
-                                )
+                                ) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToWorkspace = {
-                                navController.navigate(DeloRoute.Workspace)
+                                navController.navigate(DeloRoute.Workspace) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToReader = { docId ->
-                                navController.navigate(DeloRoute.PdfReader(docId))
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToAnnotator = { docId, toolName ->
-                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName))
+                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToTools = { toolIdx, preselectedId, preferUnlock ->
                                 navController.navigate(
                                     DeloRoute.PdfTools(toolIdx, preselectedId, preferUnlock)
-                                )
+                                ) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToToolsHub = {
-                                navController.navigate(DeloRoute.ToolsHub)
+                                navController.navigate(DeloRoute.ToolsHub) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToSettings = {
-                                navController.navigate(DeloRoute.Settings)
+                                navController.navigate(DeloRoute.Settings) {
+                                    launchSingleTop = true
+                                }
                             }
                         )
                     }
@@ -293,7 +309,9 @@ class MainActivity : ComponentActivity() {
                             homeViewModel = homeViewModel,
                             onBack = { navController.popBackStack() },
                             onNavigateToGallery = {
-                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false))
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = false)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToCamera = { idCardMode ->
                                 navController.navigate(
@@ -301,18 +319,26 @@ class MainActivity : ComponentActivity() {
                                         appendMode = false,
                                         startInIdCardMode = idCardMode
                                     )
-                                )
+                                ) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToReader = { docId ->
-                                navController.navigate(DeloRoute.PdfReader(docId))
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToAnnotator = { docId, toolName ->
-                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName))
+                                navController.navigate(DeloRoute.PdfAnnotator(docId, toolName)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onNavigateToTools = { toolIdx, preselectedId, preferUnlock ->
                                 navController.navigate(
                                     DeloRoute.PdfTools(toolIdx, preselectedId, preferUnlock)
-                                )
+                                ) {
+                                    launchSingleTop = true
+                                }
                             }
                         )
                     }
@@ -369,13 +395,19 @@ class MainActivity : ComponentActivity() {
                             workspaceViewModel = workspaceViewModel,
                             onBack = { navController.popBackStack() },
                             onAddFromGallery = {
-                                navController.navigate(DeloRoute.GalleryPicker(appendMode = true))
+                                navController.navigate(DeloRoute.GalleryPicker(appendMode = true)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onAddFromCamera = {
-                                navController.navigate(DeloRoute.CameraScanner(appendMode = true))
+                                navController.navigate(DeloRoute.CameraScanner(appendMode = true)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onOpenEditor = { idx ->
-                                navController.navigate(DeloRoute.ImageEditor(initialIndex = idx))
+                                navController.navigate(DeloRoute.ImageEditor(initialIndex = idx)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onConversionSuccess = { createdDoc ->
                                 navController.navigate(DeloRoute.ConversionSuccess(createdDoc.id)) {
@@ -423,7 +455,9 @@ class MainActivity : ComponentActivity() {
                             container = appContainer,
                             onBack = { navController.popBackStack() },
                             onOpenAnnotator = { docId ->
-                                navController.navigate(DeloRoute.PdfAnnotator(docId))
+                                navController.navigate(DeloRoute.PdfAnnotator(docId)) {
+                                    launchSingleTop = true
+                                }
                             }
                         )
                     }
