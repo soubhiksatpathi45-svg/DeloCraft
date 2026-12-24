@@ -11,7 +11,7 @@
     <string name="action_pdf_tools">Tools</string>
     <string name="action_import_pdf_saf">Open PDF from Files</string>
     <string name="offline_privacy_title">Stays on your phone</string>
-    <string name="offline_privacy_body">Your scans, edits, and PDFs never leave your device. No accounts, no uploads, no watermarks.</string>
+    <string name="offline_privacy_body">Your scans, edits, and PDFs never leave your device. Internet is used only to check GitHub for app updates.</string>
     <string name="camera_permission_rationale">Allow camera access to scan documents, receipts, and ID cards. Photos stay on your phone.</string>
     <string name="error_incorrect_password">Wrong password. Try again.</string>
     <string name="error_corrupted_pdf">Couldn\'t open this PDF. The file might be damaged.</string>
@@ -36,4 +36,8 @@
     <string name="developer_instagram_url">https://www.instagram.com/soubhik_satpathi_official/</string>
     <string name="copied_to_clipboard">%1$s copied</string>
     <string name="app_version_label">DeloCraft v%1$s</string>
+    <string name="updates_section_title">Updates</string>
+    <string name="updates_check_button">Check for Updates</string>
+    <string name="updates_checking">Checking GitHub…</string>
+    <string name="updates_subtitle">Checks GitHub Releases for newer DeloCraft APKs.</string>
 </resources>

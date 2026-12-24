@@ -147,6 +147,10 @@ import com.example.domain.model.PdfDocument
 import com.example.domain.model.SortDirection
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOption
+import com.example.engine.AppReleaseInfo
+import com.example.engine.AppUpdateChecker
+import com.example.engine.UpdateCheckResult
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.BottomSection
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.DeloAdaptiveLayout
@@ -383,6 +387,18 @@ fun HomeScreen(
     var deleteTargets by remember { mutableStateOf<List<PdfDocument>>(emptyList()) }
     var showMergeDialog by remember { mutableStateOf(false) }
     var hasPlayedToolsEntrance by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (!AppUpdateChecker.shouldRunAutoCheckThisSession()) return@LaunchedEffect
+        delay(2500L)
+        val result = AppUpdateChecker.checkForUpdates(context)
+        if (result is UpdateCheckResult.UpdateAvailable &&
+            result.release.tagName != AppUpdateChecker.getDismissedTag(context)
+        ) {
+            availableUpdate = result.release
+        }
+    }
 
     val toolController = rememberToolActionController(
         container = container,
@@ -1317,6 +1333,33 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showMergeDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    availableUpdate?.let { release ->
+        AppUpdateDialog(
+            release = release,
+            isNewerConfirmed = true,
+            onDismiss = {
+                AppUpdateChecker.dismissTag(context, release.tagName)
+                availableUpdate = null
+            },
+            onDownloadApk = {
+                release.actionBuildNumber?.let { AppUpdateChecker.acknowledgeBuild(context, it) }
+                AppUpdateChecker.dismissTag(context, release.tagName)
+                availableUpdate = null
+                AppUpdateChecker.openSafeGitHubUrl(context, release.apkDownloadUrl)
+            },
+            onViewRelease = {
+                AppUpdateChecker.openSafeGitHubUrl(context, release.releaseUrl)
+            },
+            onMarkInstalled = release.actionBuildNumber?.let { buildNum ->
+                {
+                    AppUpdateChecker.acknowledgeBuild(context, buildNum)
+                    AppUpdateChecker.dismissTag(context, release.tagName)
+                    availableUpdate = null
+                }
             }
         )
     }

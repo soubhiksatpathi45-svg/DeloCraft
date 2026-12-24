@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -79,7 +82,11 @@ import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageSizePreset
 import com.example.domain.model.ReaderScrollMode
 import com.example.domain.model.ThemeMode
+import com.example.engine.AppReleaseInfo
+import com.example.engine.AppUpdateChecker
 import com.example.engine.SocialLinkHelper
+import com.example.engine.UpdateCheckResult
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
@@ -100,6 +107,9 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val prefs by container.preferencesRepository.preferences.collectAsStateWithLifecycle(AppPreferences())
     var cacheBytes by remember { mutableLongStateOf(0L) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var updateDialogState by remember { mutableStateOf<Pair<AppReleaseInfo, Boolean>?>(null) }
 
     LaunchedEffect(Unit) {
         cacheBytes = withContext(Dispatchers.IO) {
@@ -435,6 +445,97 @@ fun SettingsScreen(
 
                     HorizontalDivider()
 
+                    // Automatic & Manual App Updates (GitHub Releases)
+                    Text(
+                        text = stringResource(id = R.string.updates_section_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "DeloCraft v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = updateStatusText ?: stringResource(id = R.string.updates_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Button(
+                                enabled = !isCheckingUpdate,
+                                onClick = {
+                                    isCheckingUpdate = true
+                                    updateStatusText = context.getString(R.string.updates_checking)
+                                    scope.launch {
+                                        when (val result = AppUpdateChecker.checkForUpdates(context)) {
+                                            is UpdateCheckResult.UpdateAvailable -> {
+                                                updateStatusText = "Update available: ${result.release.title}"
+                                                updateDialogState = result.release to true
+                                            }
+                                            is UpdateCheckResult.LatestBuildPrompt -> {
+                                                updateStatusText = "Latest GitHub release: ${result.release.tagName}"
+                                                updateDialogState = result.release to false
+                                            }
+                                            is UpdateCheckResult.UpToDate -> {
+                                                updateStatusText = "You're up to date (${result.latestTag})"
+                                                snackbarHostState.showSnackbar("DeloCraft is up to date!")
+                                            }
+                                            is UpdateCheckResult.Error -> {
+                                                updateStatusText = result.message
+                                                snackbarHostState.showSnackbar(result.message)
+                                            }
+                                        }
+                                        isCheckingUpdate = false
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_check_updates_button")
+                            ) {
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(id = R.string.updates_checking))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.SystemUpdate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(id = R.string.updates_check_button))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     // Developer Information
                     val devGithubHandle = stringResource(id = R.string.developer_github_handle)
                     val devGithubUrl = stringResource(id = R.string.developer_github_url)
@@ -684,5 +785,44 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    updateDialogState?.let { (release, isNewer) ->
+        AppUpdateDialog(
+            release = release,
+            isNewerConfirmed = isNewer,
+            onDismiss = {
+                AppUpdateChecker.dismissTag(context, release.tagName)
+                updateDialogState = null
+            },
+            onDownloadApk = {
+                release.actionBuildNumber?.let { AppUpdateChecker.acknowledgeBuild(context, it) }
+                val opened = AppUpdateChecker.openSafeGitHubUrl(context, release.apkDownloadUrl)
+                if (!opened) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Couldn't open browser for download.")
+                    }
+                }
+                updateDialogState = null
+            },
+            onViewRelease = {
+                val opened = AppUpdateChecker.openSafeGitHubUrl(context, release.releaseUrl)
+                if (!opened) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Couldn't open GitHub release page.")
+                    }
+                }
+            },
+            onMarkInstalled = release.actionBuildNumber?.let { buildNum ->
+                {
+                    AppUpdateChecker.acknowledgeBuild(context, buildNum)
+                    updateStatusText = "Marked build #$buildNum as installed"
+                    updateDialogState = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Marked build #$buildNum as current")
+                    }
+                }
+            }
+        )
     }
 }
