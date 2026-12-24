@@ -116,42 +116,42 @@ private class LogoRenderCache {
 
     // Cached gradients
     val bgBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFF1F2B46), Color(0xFF121826), Color(0xFF0B0E17)),
+        colors = listOf(Color(0xFF142830), Color(0xFF0D1A21), Color(0xFF080D11)),
         start = Offset(14f, 10f),
         end = Offset(106f, 112f)
     )
     val innerGlowBrush = Brush.radialGradient(
-        colors = listOf(DeloSapphire.copy(alpha = 0.30f), Color.Transparent),
+        colors = listOf(DeloCrimson.copy(alpha = 0.28f), Color.Transparent),
         center = Offset(32f, 24f),
         radius = 84f
     )
     val outerRimBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFFA8C3FF).copy(alpha = 0.88f),
-            DeloSapphire.copy(alpha = 0.55f),
-            DeloSapphireLight.copy(alpha = 0.34f),
-            DeloCrimson.copy(alpha = 0.48f)
+            Color(0xFF6EE7B7).copy(alpha = 0.88f),
+            DeloCrimson.copy(alpha = 0.56f),
+            DeloSapphireLight.copy(alpha = 0.42f),
+            DeloSapphire.copy(alpha = 0.52f)
         ),
         start = Offset(12f, 10f),
         end = Offset(108f, 110f)
     )
     val rearSheetBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFF354F8C), Color(0xFF1B2847)),
+        colors = listOf(Color(0xFF1C454A), Color(0xFF102429)),
         start = Offset(26f, 27f),
         end = Offset(80f, 94f)
     )
     val frontSheetBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFF6F9FF), Color(0xFFE6EEFC), Color(0xFFD1DEF7)),
+        colors = listOf(Color(0xFFF3FAF8), Color(0xFFE0F0EC), Color(0xFFC8E3DC)),
         start = Offset(35f, 24f),
         end = Offset(95f, 94f)
     )
     val curlBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFB6CBFA), Color(0xFFF1F5FF)),
+        colors = listOf(Color(0xFFA7F3D0), Color(0xFFF0FDF9)),
         start = Offset(74f, 26f),
         end = Offset(93f, 43f)
     )
     val paperclipBrush = Brush.linearGradient(
-        colors = listOf(DeloCrimson, Color(0xFF8FB1FF), Color(0xFFF5F8FF)),
+        colors = listOf(DeloCrimson, DeloSapphireLight, Color(0xFFF5F8FF)),
         start = Offset(82f, 42f),
         end = Offset(101f, 24f)
     )

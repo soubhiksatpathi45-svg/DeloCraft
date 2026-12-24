@@ -42,6 +42,11 @@ object DeloMotion {
         stiffness = 460f
     )
 
+    fun <T> heroPopSpring() = spring<T>(
+        dampingRatio = 0.42f,
+        stiffness = 310f
+    )
+
     fun <T> smoothTween(durationMs: Int = 320) = tween<T>(
         durationMillis = durationMs,
         easing = SilkEase

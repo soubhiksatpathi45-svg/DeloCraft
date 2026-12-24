@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -55,9 +56,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.AllInbox
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -390,8 +397,8 @@ fun HomeScreen(
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
 
     LaunchedEffect(Unit) {
-        if (!AppUpdateChecker.shouldRunAutoCheckThisSession()) return@LaunchedEffect
         delay(2500L)
+        if (!AppUpdateChecker.shouldRunAutoCheckThisSession()) return@LaunchedEffect
         val result = AppUpdateChecker.checkForUpdates(context)
         if (result is UpdateCheckResult.UpdateAvailable &&
             result.release.tagName != AppUpdateChecker.getDismissedTag(context)
@@ -601,7 +608,7 @@ fun HomeScreen(
                                 onClick = onNavigateToSettings,
                                 modifier = Modifier.testTag("home_settings_button")
                             ) {
-                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                                Icon(Icons.Filled.Tune, contentDescription = "Settings")
                             }
                         },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -1009,11 +1016,36 @@ fun HomeScreen(
                             contentColor = MaterialTheme.colorScheme.onBackground
                         ) {
                             HomeTab.entries.forEach { tab ->
+                                val isSelected = uiState.selectedTab == tab
+                                val tabIcon = when (tab) {
+                                    HomeTab.ALL -> Icons.Filled.AllInbox
+                                    HomeTab.CREATED -> Icons.Filled.AutoAwesome
+                                    HomeTab.RECENT -> Icons.Filled.History
+                                    HomeTab.FAVORITES -> Icons.Filled.Bookmark
+                                }
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (isSelected) 1.16f else 0.94f,
+                                    animationSpec = DeloMotion.heroPopSpring(),
+                                    label = "home_tab_icon_${tab.name}"
+                                )
                                 Tab(
-                                    selected = uiState.selectedTab == tab,
+                                    selected = isSelected,
                                     onClick = { homeViewModel.selectTab(tab) },
                                     selectedContentColor = MaterialTheme.colorScheme.primary,
                                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    icon = {
+                                        Icon(
+                                            imageVector = tabIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    val s = iconScale.coerceAtLeast(0.6f)
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
+                                        )
+                                    },
                                     text = {
                                         Text(
                                             text = tab.label,
@@ -1044,7 +1076,7 @@ fun HomeScreen(
                             )
                             AssistChip(
                                 onClick = onNavigateToToolsHub,
-                                leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 label = { Text("All Tools") },
                                 modifier = Modifier.testTag("chip_pdf_tools")
                             )

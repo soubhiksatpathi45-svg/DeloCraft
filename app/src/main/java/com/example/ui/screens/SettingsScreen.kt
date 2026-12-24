@@ -7,6 +7,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
@@ -464,12 +471,30 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isAppUpToDate) Icons.Filled.CheckCircle else Icons.Filled.SystemUpdate,
-                                    contentDescription = if (isAppUpToDate) "Up to date" else null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                AnimatedContent(
+                                    targetState = Triple(isCheckingUpdate, isAppUpToDate, updateStatusText),
+                                    contentKey = { it.first to it.second },
+                                    transitionSpec = {
+                                        (fadeIn(tween(200)) + scaleIn(com.example.ui.theme.DeloMotion.heroPopSpring(), initialScale = 0.65f)) togetherWith
+                                            (fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.75f))
+                                    },
+                                    label = "settings_update_icon_morph"
+                                ) { (checking, upToDate, _) ->
+                                    if (checking) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.4.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (upToDate) Icons.Filled.CheckCircle else Icons.Filled.SystemUpdate,
+                                            contentDescription = if (upToDate) "Up to date" else null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "DeloCraft v${BuildConfig.VERSION_NAME}",
