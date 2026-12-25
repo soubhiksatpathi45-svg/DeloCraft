@@ -57,8 +57,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AllInbox
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Build
@@ -366,7 +364,7 @@ fun HomeScreen(
     onNavigateToAnnotator: (docId: Long, initialToolName: String?) -> Unit,
     onNavigateToTools: (Int, Long, Boolean) -> Unit,
     onNavigateToToolsHub: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: (initialTab: Int) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -529,7 +527,9 @@ fun HomeScreen(
                         },
                         onCreateClick = { showFabSheet = true },
                         onToolsHubClick = onNavigateToToolsHub,
-                        onSettingsClick = onNavigateToSettings
+                        onSettingsClick = { onNavigateToSettings(0) },
+                        onPrivacyClick = { onNavigateToSettings(1) },
+                        onOpenSourceClick = { onNavigateToSettings(2) }
                     )
                 }
 
@@ -564,9 +564,11 @@ fun HomeScreen(
                                 title = {
                                     Text(
                                         text = if (currentSection == BottomSection.HOME) "Home" else "Files",
-                                        style = MaterialTheme.typography.headlineMedium,
+                                        style = if (adaptive.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                         actions = {
@@ -576,7 +578,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Filled.Search, contentDescription = "Search PDFs")
                             }
-                            if (currentSection == BottomSection.FILES) {
+                            if (currentSection == BottomSection.FILES && !adaptive.isWatch) {
                                 Box {
                                     IconButton(
                                         onClick = { showSortMenu = true },
@@ -605,7 +607,7 @@ fun HomeScreen(
                                 }
                             }
                             IconButton(
-                                onClick = onNavigateToSettings,
+                                onClick = { onNavigateToSettings(0) },
                                 modifier = Modifier.testTag("home_settings_button")
                             ) {
                                 Icon(Icons.Filled.Tune, contentDescription = "Settings")
@@ -680,7 +682,8 @@ fun HomeScreen(
                                     homeViewModel.selectTab(HomeTab.ALL)
                                 }
                             },
-                            onCreateClick = { showFabSheet = true }
+                            onCreateClick = { showFabSheet = true },
+                            isWatch = adaptive.isWatch
                         )
                     }
                 }
@@ -796,12 +799,12 @@ fun HomeScreen(
                     transitionSpec = {
                         val movingToFiles = targetState == BottomSection.FILES
                         val dir = if (movingToFiles) 1 else -1
-                        (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
-                            slideInHorizontally(tween(340, easing = DeloMotion.SilkEase)) { dir * it / 5 } +
-                            scaleIn(tween(340, easing = DeloMotion.SilkEase), initialScale = 0.965f)) togetherWith
-                            (fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
-                                slideOutHorizontally(tween(300, easing = DeloMotion.SilkEase)) { -dir * it / 6 } +
-                                scaleOut(tween(260, easing = DeloMotion.AppleEase), targetScale = 0.965f))
+                        (fadeIn(tween(300, easing = DeloMotion.SilkEase)) +
+                            slideInHorizontally(tween(340, easing = DeloMotion.SilkEase)) { dir * it / 8 } +
+                            scaleIn(tween(340, easing = DeloMotion.SilkEase), initialScale = 0.978f)) togetherWith
+                            (fadeOut(tween(240, easing = DeloMotion.AppleEase)) +
+                                slideOutHorizontally(tween(300, easing = DeloMotion.AppleEase)) { -dir * it / 9 } +
+                                scaleOut(tween(260, easing = DeloMotion.AppleEase), targetScale = 0.982f))
                     },
                     label = "home_section_switch"
                 ) { section ->
@@ -1019,13 +1022,13 @@ fun HomeScreen(
                                 val isSelected = uiState.selectedTab == tab
                                 val tabIcon = when (tab) {
                                     HomeTab.ALL -> Icons.Filled.AllInbox
-                                    HomeTab.CREATED -> Icons.Filled.AutoAwesome
+                                    HomeTab.CREATED -> Icons.Filled.NoteAdd
                                     HomeTab.RECENT -> Icons.Filled.History
                                     HomeTab.FAVORITES -> Icons.Filled.Bookmark
                                 }
                                 val iconScale by animateFloatAsState(
-                                    targetValue = if (isSelected) 1.16f else 0.94f,
-                                    animationSpec = DeloMotion.heroPopSpring(),
+                                    targetValue = if (isSelected) 1.12f else 0.95f,
+                                    animationSpec = DeloMotion.liquidSpring(stiffness = 300f),
                                     label = "home_tab_icon_${tab.name}"
                                 )
                                 Tab(
@@ -1033,22 +1036,24 @@ fun HomeScreen(
                                     onClick = { homeViewModel.selectTab(tab) },
                                     selectedContentColor = MaterialTheme.colorScheme.primary,
                                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    icon = {
-                                        Icon(
-                                            imageVector = tabIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .graphicsLayer {
-                                                    val s = iconScale.coerceAtLeast(0.6f)
-                                                    scaleX = s
-                                                    scaleY = s
-                                                }
-                                        )
-                                    },
+                                    icon = if (!adaptive.isWatch) {
+                                        {
+                                            Icon(
+                                                imageVector = tabIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer {
+                                                        val s = iconScale.coerceAtLeast(0.6f)
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                            )
+                                        }
+                                    } else null,
                                     text = {
                                         Text(
-                                            text = tab.label,
+                                            text = if (adaptive.isWatch) tab.label.take(4) else tab.label,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1058,43 +1063,45 @@ fun HomeScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    horizontal = adaptive.overscanHorizontalPadding,
-                                    vertical = 8.dp
-                                ),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AssistChip(
-                                onClick = onOpenSafPicker,
-                                leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("Import PDF") },
-                                modifier = Modifier.testTag("chip_import_pdf")
-                            )
-                            AssistChip(
-                                onClick = onNavigateToToolsHub,
-                                leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("All Tools") },
-                                modifier = Modifier.testTag("chip_pdf_tools")
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text(
-                                text = "${docs.size} PDF${if (docs.size == 1) "" else "s"}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (!adaptive.isWatch) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = adaptive.overscanHorizontalPadding,
+                                        vertical = 8.dp
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AssistChip(
+                                    onClick = onOpenSafPicker,
+                                    leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("Import PDF") },
+                                    modifier = Modifier.testTag("chip_import_pdf")
+                                )
+                                AssistChip(
+                                    onClick = onNavigateToToolsHub,
+                                    leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("All Tools") },
+                                    modifier = Modifier.testTag("chip_pdf_tools")
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "${docs.size} PDF${if (docs.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         AnimatedContent(
                             targetState = (docs.isEmpty() || !uiState.isGridView),
                             transitionSpec = {
-                                (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
-                                    scaleIn(tween(300, easing = DeloMotion.SilkEase), initialScale = 0.955f)) togetherWith
-                                    (fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
-                                        scaleOut(tween(220, easing = DeloMotion.AppleEase), targetScale = 0.965f))
+                                (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
+                                    scaleIn(tween(310, easing = DeloMotion.SilkEase), initialScale = 0.975f)) togetherWith
+                                    (fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
+                                        scaleOut(tween(230, easing = DeloMotion.AppleEase), targetScale = 0.98f))
                             },
                             label = "files_view_mode"
                         ) { useListView ->

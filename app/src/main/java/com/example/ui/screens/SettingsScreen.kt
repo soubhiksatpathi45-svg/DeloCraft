@@ -13,7 +13,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +30,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +71,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -108,17 +117,36 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     container: AppContainer,
+    initialTab: Int = 0,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val prefs by container.preferencesRepository.preferences.collectAsStateWithLifecycle(AppPreferences())
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var isAppUpToDate by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateDialogState by remember { mutableStateOf<Pair<AppReleaseInfo, Boolean>?>(null) }
+
+    val copiedTemplate = stringResource(id = R.string.copied_to_clipboard)
+    fun copyToClipboard(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                String.format(java.util.Locale.getDefault(), copiedTemplate, label)
+            )
+        }
+    }
+    fun openLinkOrCopy(label: String, url: String) {
+        if (!SocialLinkHelper.openSocialLink(context, url)) {
+            copyToClipboard(label, url)
+        }
+    }
 
     LaunchedEffect(Unit) {
         cacheBytes = withContext(Dispatchers.IO) {
@@ -186,9 +214,42 @@ fun SettingsScreen(
                         .widthIn(max = constrainedMax)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = adaptive.overscanHorizontalPadding, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                        .padding(horizontal = adaptive.overscanHorizontalPadding, vertical = if (adaptive.isWatch) 8.dp else 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (adaptive.isWatch) 12.dp else 18.dp)
                 ) {
+                    // Apple-style segmented tab control: General | Privacy | Open Source
+                    SettingsSegmentedTabs(
+                        selectedTab = selectedTab,
+                        isWatch = adaptive.isWatch,
+                        onSelectTab = { selectedTab = it }
+                    )
+
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            (fadeIn(tween(260, easing = com.example.ui.theme.DeloMotion.SilkEase)) +
+                                slideInHorizontally(tween(300, easing = com.example.ui.theme.DeloMotion.SilkEase)) { if (forward) it / 10 else -it / 10 }) togetherWith
+                                (fadeOut(tween(190, easing = com.example.ui.theme.DeloMotion.AppleEase)) +
+                                    slideOutHorizontally(tween(240, easing = com.example.ui.theme.DeloMotion.AppleEase)) { if (forward) -it / 12 else it / 12 })
+                        },
+                        label = "settings_tab_content"
+                    ) { tabIndex ->
+                        when (tabIndex) {
+                            1 -> PrivacyPolicyTabContent(
+                                isWatch = adaptive.isWatch,
+                                onOpenUrl = ::openLinkOrCopy,
+                                onCopyUrl = ::copyToClipboard
+                            )
+                            2 -> OpenSourceTabContent(
+                                isWatch = adaptive.isWatch,
+                                onOpenUrl = ::openLinkOrCopy,
+                                onCopyUrl = ::copyToClipboard
+                            )
+                            else -> Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(if (adaptive.isWatch) 12.dp else 18.dp)
+                            ) {
                     // 100% Offline Privacy Banner
                     LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -475,8 +536,10 @@ fun SettingsScreen(
                                     targetState = Triple(isCheckingUpdate, isAppUpToDate, updateStatusText),
                                     contentKey = { it.first to it.second },
                                     transitionSpec = {
-                                        (fadeIn(tween(200)) + scaleIn(com.example.ui.theme.DeloMotion.heroPopSpring(), initialScale = 0.65f)) togetherWith
-                                            (fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.75f))
+                                        (fadeIn(tween(240, easing = com.example.ui.theme.DeloMotion.SilkEase)) +
+                                            scaleIn(com.example.ui.theme.DeloMotion.liquidSpring(), initialScale = 0.78f)) togetherWith
+                                            (fadeOut(tween(160, easing = com.example.ui.theme.DeloMotion.AppleEase)) +
+                                                scaleOut(tween(160, easing = com.example.ui.theme.DeloMotion.AppleEase), targetScale = 0.85f))
                                     },
                                     label = "settings_update_icon_morph"
                                 ) { (checking, upToDate, _) ->
@@ -514,7 +577,7 @@ fun SettingsScreen(
                                 onClick = {
                                     isCheckingUpdate = true
                                     isAppUpToDate = false
-                                    updateStatusText = context.getString(R.string.updates_checking)
+                                    updateStatusText = resources.getString(R.string.updates_checking)
                                     scope.launch {
                                         when (val result = AppUpdateChecker.checkForUpdates(context)) {
                                             is UpdateCheckResult.UpdateAvailable -> {
@@ -529,12 +592,12 @@ fun SettingsScreen(
                                             }
                                             is UpdateCheckResult.UpToDate -> {
                                                 isAppUpToDate = true
-                                                updateStatusText = context.getString(
+                                                updateStatusText = resources.getString(
                                                     R.string.updates_up_to_date_status,
                                                     result.latestTag
                                                 )
                                                 snackbarHostState.showSnackbar(
-                                                    context.getString(R.string.updates_up_to_date_snackbar)
+                                                    resources.getString(R.string.updates_up_to_date_snackbar)
                                                 )
                                             }
                                             is UpdateCheckResult.Error -> {
@@ -578,17 +641,6 @@ fun SettingsScreen(
                     val devGithubUrl = stringResource(id = R.string.developer_github_url)
                     val devInstagram = stringResource(id = R.string.developer_instagram_handle)
                     val devInstagramUrl = stringResource(id = R.string.developer_instagram_url)
-                    val copiedTemplate = stringResource(id = R.string.copied_to_clipboard)
-
-                    fun copyToClipboard(label: String, value: String) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                String.format(java.util.Locale.getDefault(), copiedTemplate, label)
-                            )
-                        }
-                    }
 
                     Text(
                         text = stringResource(id = R.string.developer_section_title),
@@ -819,6 +871,9 @@ fun SettingsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -854,18 +909,65 @@ fun SettingsScreen(
                 {
                     AppUpdateChecker.acknowledgeBuild(context, buildNum)
                     isAppUpToDate = true
-                    updateStatusText = context.getString(
+                    updateStatusText = resources.getString(
                         R.string.updates_up_to_date_status,
                         release.tagName
                     )
                     updateDialogState = null
                     scope.launch {
                         snackbarHostState.showSnackbar(
-                            context.getString(R.string.updates_up_to_date_snackbar)
+                            resources.getString(R.string.updates_up_to_date_snackbar)
                         )
                     }
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsSegmentedTabs(
+    selectedTab: Int,
+    isWatch: Boolean,
+    onSelectTab: (Int) -> Unit
+) {
+    val tabs = listOf(
+        Triple(0, stringResource(id = R.string.settings_tab_general), "settings_tab_general"),
+        Triple(1, stringResource(id = R.string.settings_tab_privacy), "settings_tab_privacy"),
+        Triple(2, if (isWatch) "Source" else stringResource(id = R.string.settings_tab_open_source), "settings_tab_opensource")
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        tabs.forEach { (index, label, tag) ->
+            val selected = selectedTab == index
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.surface else Color.Transparent
+                    )
+                    .clickable { onSelectTab(index) }
+                    .padding(horizontal = if (isWatch) 4.dp else 8.dp, vertical = 8.dp)
+                    .testTag(tag),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = if (isWatch) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

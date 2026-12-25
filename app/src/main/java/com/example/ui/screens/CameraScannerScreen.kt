@@ -35,9 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -90,6 +90,7 @@ import com.example.domain.model.NormalizedPoint
 import com.example.ui.components.SixDotPageCropOverlay
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -196,15 +197,17 @@ fun CameraScannerScreen(
     fun handleScannerBack() {
         when {
             pendingCropPath != null -> {
-                pendingCropPath?.let { File(it).delete() }
+                val path = pendingCropPath
                 pendingCropPath = null
+                if (path != null) container.appScope.launch { runCatching { File(path).delete() } }
             }
             batchPaths.isNotEmpty() -> {
                 showDiscardBatchDialog = true
             }
             else -> {
-                idCardFrontPath?.let { File(it).delete() }
+                val path = idCardFrontPath
                 idCardFrontPath = null
+                if (path != null) container.appScope.launch { runCatching { File(path).delete() } }
                 onBack()
             }
         }
@@ -265,7 +268,9 @@ fun CameraScannerScreen(
             FlashOption.ON -> ImageCapture.FLASH_MODE_ON
             FlashOption.OFF, FlashOption.TORCH -> ImageCapture.FLASH_MODE_OFF
         }
-        camera?.cameraControl?.enableTorch(flashOption == FlashOption.TORCH)
+        runCatching {
+            camera?.cameraControl?.enableTorch(flashOption == FlashOption.TORCH)
+        }
     }
 
     LaunchedEffect(captureErrorMessage) {
@@ -291,8 +296,9 @@ fun CameraScannerScreen(
                     when (captureMode) {
                         ScanCaptureMode.SINGLE -> {
                             isCapturing = false
-                            pendingCropPath?.let { File(it).delete() }
+                            val old = pendingCropPath
                             pendingCropPath = file.absolutePath
+                            if (old != null) container.appScope.launch { runCatching { File(old).delete() } }
                         }
                         ScanCaptureMode.BATCH -> {
                             isCapturing = false
@@ -316,10 +322,6 @@ fun CameraScannerScreen(
                                                 mergedFile.exists() && mergedFile.length() > 0L
                                             }.getOrDefault(false)
                                         }
-                                        withContext(Dispatchers.IO) {
-                                            File(front).delete()
-                                            file.delete()
-                                        }
                                         idCardFrontPath = null
                                         if (composed) {
                                             workspaceViewModel.addFilePaths(
@@ -328,10 +330,14 @@ fun CameraScannerScreen(
                                             )
                                             onFinishedScanning()
                                         } else {
-                                            mergedFile.delete()
+                                            withContext(NonCancellable + Dispatchers.IO) { mergedFile.delete() }
                                             captureErrorMessage = "Failed to combine ID card sides. Please try again."
                                         }
                                     } finally {
+                                        withContext(NonCancellable + Dispatchers.IO) {
+                                            File(front).delete()
+                                            file.delete()
+                                        }
                                         isCapturing = false
                                     }
                                 }
@@ -342,7 +348,7 @@ fun CameraScannerScreen(
 
                 override fun onError(exception: ImageCaptureException) {
                     isCapturing = false
-                    file.delete()
+                    container.appScope.launch { runCatching { file.delete() } }
                     captureErrorMessage = exception.message ?: "Camera capture failed. Try again."
                 }
             }
@@ -350,13 +356,16 @@ fun CameraScannerScreen(
     }
 
     // Optional Auto-Capture steady timer
-    LaunchedEffect(autoCapture, pendingCropPath) {
-        if (autoCapture && pendingCropPath == null) {
+    LaunchedEffect(autoCapture, pendingCropPath, isCapturing) {
+        if (autoCapture && pendingCropPath == null && !isCapturing) {
             for (sec in 3 downTo 1) {
                 autoCountdown = sec
                 delay(1000)
             }
             autoCountdown = 0
+            if (captureMode == ScanCaptureMode.SINGLE) {
+                autoCapture = false
+            }
             takePhoto()
         } else {
             autoCountdown = 0
@@ -370,7 +379,7 @@ fun CameraScannerScreen(
             imagePath = cropTarget,
             container = container,
             onRetake = {
-                File(cropTarget).delete()
+                container.appScope.launch { runCatching { File(cropTarget).delete() } }
                 pendingCropPath = null
             },
             onConfirmed = { finalPath ->
@@ -385,6 +394,8 @@ fun CameraScannerScreen(
         return
     }
 
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -409,7 +420,7 @@ fun CameraScannerScreen(
                 val padX = size.width * 0.1f
                 val padY = size.height * 0.18f
                 drawRect(
-                    color = Color(0xFFE53935).copy(alpha = 0.7f),
+                    color = accentColor.copy(alpha = 0.78f),
                     topLeft = Offset(padX, padY),
                     size = androidx.compose.ui.geometry.Size(size.width - padX * 2, size.height - padY * 2),
                     style = Stroke(width = 3f)
@@ -448,14 +459,14 @@ fun CameraScannerScreen(
                     Icon(
                         Icons.Filled.GridOn,
                         contentDescription = "Toggle grid",
-                        tint = if (showGrid) Color(0xFFE53935) else Color.White
+                        tint = if (showGrid) accentColor else Color.White
                     )
                 }
                 IconButton(onClick = { autoCapture = !autoCapture }) {
                     Icon(
                         Icons.Filled.Timer,
                         contentDescription = "Auto-capture",
-                        tint = if (autoCapture) Color(0xFFE53935) else Color.White
+                        tint = if (autoCapture) accentColor else Color.White
                     )
                 }
             }
@@ -480,10 +491,10 @@ fun CameraScannerScreen(
                     )
                 }
             } else if (autoCountdown > 0) {
-                Surface(color = Color(0xFFE53935), shape = RoundedCornerShape(20.dp)) {
+                Surface(color = accentColor, shape = RoundedCornerShape(20.dp)) {
                     Text(
                         text = "Auto-capturing in $autoCountdown…",
-                        color = Color.White,
+                        color = onAccentColor,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
@@ -517,8 +528,9 @@ fun CameraScannerScreen(
                         selected = captureMode == mode,
                         onClick = {
                             if (captureMode != mode) {
-                                idCardFrontPath?.let { File(it).delete() }
+                                val oldFront = idCardFrontPath
                                 idCardFrontPath = null
+                                if (oldFront != null) container.appScope.launch { runCatching { File(oldFront).delete() } }
                                 captureMode = mode
                             }
                         },
@@ -538,7 +550,7 @@ fun CameraScannerScreen(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(72.dp)
-                        .border(4.dp, Color(0xFFE53935), CircleShape)
+                        .border(4.dp, accentColor, CircleShape)
                         .testTag("camera_shutter_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -582,10 +594,14 @@ fun CameraScannerScreen(
                     Button(
                         onClick = {
                             showDiscardBatchDialog = false
-                            batchPaths.forEach { File(it).delete() }
+                            val toDelete = batchPaths.toList() + listOfNotNull(idCardFrontPath)
                             batchPaths.clear()
-                            idCardFrontPath?.let { File(it).delete() }
                             idCardFrontPath = null
+                            if (toDelete.isNotEmpty()) {
+                                container.appScope.launch {
+                                    toDelete.forEach { runCatching { File(it).delete() } }
+                                }
+                            }
                             onBack()
                         }
                     ) {
@@ -658,7 +674,7 @@ private fun PerspectiveCropScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0E18))
+            .background(Color(0xFF03060E))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -703,9 +719,9 @@ private fun PerspectiveCropScreen(
                     enabled = !isDetecting
                 ) {
                     Icon(
-                        Icons.Filled.AutoAwesome,
+                        Icons.Filled.CropFree,
                         contentDescription = null,
-                        tint = Color(0xFF9EBAFF),
+                        tint = Color(0xFFC9A45C),
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -741,9 +757,12 @@ private fun PerspectiveCropScreen(
             contentAlignment = Alignment.Center
         ) {
             val bmp = previewBitmap
-            if (bmp != null && !bmp.isRecycled) {
+            val previewImage = remember(bmp) {
+                bmp?.takeIf { !it.isRecycled }?.asImageBitmap()
+            }
+            if (bmp != null && previewImage != null && !bmp.isRecycled) {
                 Image(
-                    bitmap = bmp.asImageBitmap(),
+                    bitmap = previewImage,
                     contentDescription = "Captured scan",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit

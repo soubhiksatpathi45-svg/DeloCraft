@@ -738,31 +738,36 @@ class ImageProcessingEngine(private val context: Context) {
      */
     fun composeIdCardSheet(frontPath: String, backPath: String, outputFile: File): File? {
         val front = decodeSampledBitmap(frontPath, 1600) ?: return null
-        val back = decodeSampledBitmap(backPath, 1600)
-        val pageW = 1654 // A4 @ 200 DPI
-        val pageH = 2339
-        val sheet = Bitmap.createBitmap(pageW, pageH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(sheet)
-        canvas.drawColor(Color.WHITE)
+        var back: Bitmap? = null
+        var sheet: Bitmap? = null
+        try {
+            back = decodeSampledBitmap(backPath, 1600)
+            val pageW = 1654 // A4 @ 200 DPI
+            val pageH = 2339
+            sheet = Bitmap.createBitmap(pageW, pageH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(sheet)
+            canvas.drawColor(Color.WHITE)
 
-        val margin = 180f
-        val cardW = pageW - margin * 2
-        val cardH = cardW * (53.98f / 85.6f)
-        val topY1 = pageH * 0.18f
-        val topY2 = topY1 + cardH + 140f
+            val margin = 180f
+            val cardW = pageW - margin * 2
+            val cardH = cardW * (53.98f / 85.6f)
+            val topY1 = pageH * 0.18f
+            val topY2 = topY1 + cardH + 140f
 
-        drawBitmapFitted(canvas, front, margin, topY1, cardW, cardH)
-        front.recycle()
-        if (back != null) {
-            drawBitmapFitted(canvas, back, margin, topY2, cardW, cardH)
-            back.recycle()
+            drawBitmapFitted(canvas, front, margin, topY1, cardW, cardH)
+            if (back != null) {
+                drawBitmapFitted(canvas, back, margin, topY2, cardW, cardH)
+            }
+
+            FileOutputStream(outputFile).use { out ->
+                sheet.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            return outputFile
+        } finally {
+            if (!front.isRecycled) front.recycle()
+            if (back != null && !back.isRecycled) back.recycle()
+            if (sheet != null && !sheet.isRecycled) sheet.recycle()
         }
-
-        FileOutputStream(outputFile).use { out ->
-            sheet.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        }
-        sheet.recycle()
-        return outputFile
     }
 
     private fun drawBitmapFitted(

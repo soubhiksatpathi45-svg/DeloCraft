@@ -196,9 +196,9 @@ fun AppUpdateDialog(
             AnimatedContent(
                 targetState = titleText,
                 transitionSpec = {
-                    (fadeIn(tween(220, easing = DeloMotion.SilkEase)) +
-                        slideInVertically(tween(220, easing = DeloMotion.SilkEase)) { it / 3 }) togetherWith
-                        (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 4 })
+                    (fadeIn(tween(260, easing = DeloMotion.SilkEase)) +
+                        slideInVertically(tween(260, easing = DeloMotion.SilkEase)) { it / 4 }) togetherWith
+                        (fadeOut(tween(180, easing = DeloMotion.AppleEase)) + slideOutVertically(tween(180, easing = DeloMotion.AppleEase)) { -it / 5 })
                 },
                 label = "update_title_anim"
             ) { text ->
@@ -245,9 +245,9 @@ fun AppUpdateDialog(
                     targetState = currentState,
                     contentKey = { it::class },
                     transitionSpec = {
-                        (fadeIn(tween(260, easing = DeloMotion.SilkEase)) +
-                            scaleIn(DeloMotion.snappySpring(), initialScale = 0.94f)) togetherWith
-                            (fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.96f))
+                        (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
+                            scaleIn(DeloMotion.liquidSpring(), initialScale = 0.965f)) togetherWith
+                            (fadeOut(tween(190, easing = DeloMotion.AppleEase)) + scaleOut(tween(190, easing = DeloMotion.AppleEase), targetScale = 0.975f))
                     },
                     label = "update_body_anim"
                 ) { state ->
@@ -297,8 +297,9 @@ fun AppUpdateDialog(
                         is ApkDownloadState.Downloading -> {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ShimmerUpdateProgressBar(progress = state.progress)
-                                val label = if (state.progress != null) {
-                                    val pct = (state.progress!! * 100f).toInt().coerceIn(0, 100)
+                                val progress = state.progress
+                                val label = if (progress != null) {
+                                    val pct = (progress * 100f).toInt().coerceIn(0, 100)
                                     "$pct% • ${AppUpdateInstaller.formatBytes(state.downloadedBytes)} / ${AppUpdateInstaller.formatBytes(state.totalBytes)}"
                                 } else {
                                     "${AppUpdateInstaller.formatBytes(state.downloadedBytes)} downloaded…"
@@ -515,8 +516,8 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
             }
             is ApkDownloadState.Error -> {
                 errorShake.snapTo(0f)
-                for (target in listOf(-10f, 10f, -6f, 6f, -2f, 0f)) {
-                    errorShake.animateTo(target, tween(55))
+                for (target in listOf(-9f, 9f, -5.5f, 5.5f, -2f, 0f)) {
+                    errorShake.animateTo(target, tween(65, easing = DeloMotion.AppleEase))
                 }
             }
             else -> Unit
@@ -656,8 +657,8 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
             targetState = state,
             contentKey = { it::class },
             transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(DeloMotion.heroPopSpring(), initialScale = 0.5f)) togetherWith
-                    (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f))
+                (fadeIn(tween(230, easing = DeloMotion.SilkEase)) + scaleIn(DeloMotion.liquidSpring(), initialScale = 0.72f)) togetherWith
+                    (fadeOut(tween(160, easing = DeloMotion.AppleEase)) + scaleOut(tween(160, easing = DeloMotion.AppleEase), targetScale = 0.78f))
             },
             label = "update_hero_icon"
         ) { target ->

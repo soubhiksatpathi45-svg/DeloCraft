@@ -357,14 +357,14 @@ fun ConversionSuccessScreen(
                                 SuccessFeatureTile(
                                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                                     label = "Open With",
-                                    tint = Color(0xFF4F46E5),
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     onClick = { container.shareAndPrintHelper.openWithExternalApp(currentDoc) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 SuccessFeatureTile(
                                     icon = Icons.Filled.FolderOpen,
                                     label = "Save Location",
-                                    tint = Color(0xFF0EA5E9),
+                                    tint = MaterialTheme.colorScheme.primary,
                                     onClick = { copyPathAndNotify(savedPathLabel) },
                                     modifier = Modifier.weight(1f)
                                 )

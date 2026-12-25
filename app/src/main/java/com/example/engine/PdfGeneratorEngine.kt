@@ -64,6 +64,7 @@ class PdfGeneratorEngine(
         val sampleCount = min(images.size, 3)
         var sampleBytes = 0L
         for (i in 0 until sampleCount) {
+            currentCoroutineContext().ensureActive()
             val img = images[i]
             val pageTier = img.editConfig.compressionTierOverride ?: tier
             val baseQuality = if (img.editConfig.compressionTierOverride != null) {

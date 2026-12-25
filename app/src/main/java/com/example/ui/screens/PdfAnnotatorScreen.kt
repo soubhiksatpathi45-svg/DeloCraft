@@ -252,7 +252,14 @@ fun PdfAnnotatorScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { tempUnlocked?.delete() }
+        onDispose {
+            val temp = tempUnlocked
+            tempUnlocked = null
+            if (temp != null) {
+                container.pdfRenderCache.invalidateForDocument(temp.absolutePath)
+                container.appScope.launch { runCatching { temp.delete() } }
+            }
+        }
     }
 
     LaunchedEffect(renderPath, currentPage) {
@@ -271,13 +278,22 @@ fun PdfAnnotatorScreen(
                 scope.launch {
                     container.pdfEditorEngine.verifyPasswordAndMaterializeUnlocked(d, pwd)
                         .onSuccess { file ->
-                            tempUnlocked?.delete()
+                            val previous = tempUnlocked
                             tempUnlocked = file
+                            if (previous != null) {
+                                container.pdfRenderCache.invalidateForDocument(previous.absolutePath)
+                                container.appScope.launch { runCatching { previous.delete() } }
+                            }
                             unlockedPassword = pwd
                             val (pages, _) = container.devicePdfScanner.inspectPdf(null, file.absolutePath)
-                            pageCount = pages
-                            renderPath = file.absolutePath
-                            needsPassword = false
+                            if (pages > 0) {
+                                pageCount = pages
+                                renderPath = file.absolutePath
+                                needsPassword = false
+                                passwordError = null
+                            } else {
+                                passwordError = "Unable to read decrypted PDF."
+                            }
                         }
                         .onFailure {
                             passwordError = "Incorrect password. Please try again."
@@ -441,12 +457,17 @@ fun PdfAnnotatorScreen(
                                     else Modifier
                                 )
                         ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "PDF page ${currentPage + 1}",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.FillBounds
-                            )
+                            val pageImage = remember(bmp) {
+                                bmp.takeIf { !it.isRecycled }?.asImageBitmap()
+                            }
+                            if (pageImage != null) {
+                                Image(
+                                    bitmap = pageImage,
+                                    contentDescription = "PDF page ${currentPage + 1}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.FillBounds
+                                )
+                            }
 
                             // Vector Strokes & Highlighter Layer + Touch Handler
                             androidx.compose.foundation.Canvas(
@@ -543,6 +564,7 @@ fun PdfAnnotatorScreen(
                             texts.filter { it.pageIndex == currentPage }.forEach { txt ->
                                 val xPx = (txt.xNorm * canvasSize.width).roundToInt()
                                 val yPx = (txt.yNorm * canvasSize.height).roundToInt()
+                                val borderAccent = MaterialTheme.colorScheme.primary
                                 Box(
                                     modifier = Modifier
                                         .offset { IntOffset(xPx, yPx) }
@@ -552,12 +574,13 @@ fun PdfAnnotatorScreen(
                                         )
                                         .border(
                                             width = 1.dp,
-                                            color = Color(0xFFE53935).copy(alpha = 0.55f),
+                                            color = borderAccent.copy(alpha = 0.65f),
                                             shape = RoundedCornerShape(4.dp)
                                         )
                                         .pointerInput(txt.id) {
                                             detectDragGestures { change, drag ->
                                                 change.consume()
+                                                if (canvasSize.width <= 0 || canvasSize.height <= 0) return@detectDragGestures
                                                 val idx = texts.indexOfFirst { it.id == txt.id }
                                                 if (idx >= 0) {
                                                     val cur = texts[idx]
@@ -590,51 +613,61 @@ fun PdfAnnotatorScreen(
                             }
 
                             // Draggable Signature Placements
+                            val densityPx = androidx.compose.ui.platform.LocalDensity.current.density
+                            val sigBorderColor = MaterialTheme.colorScheme.primary
                             sigPlacements.filter { it.pageIndex == currentPage }.forEach { sig ->
-                                val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.imagePath) {
-                                    value = withContext(Dispatchers.IO) {
-                                        runCatching { BitmapFactory.decodeFile(sig.imagePath) }.getOrNull()
+                                androidx.compose.runtime.key(sig.id) {
+                                    val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.imagePath) {
+                                        value = withContext(Dispatchers.IO) {
+                                            runCatching { BitmapFactory.decodeFile(sig.imagePath) }.getOrNull()
+                                        }
                                     }
-                                }
-                                val loadedSigBmp = sigBmp
-                                if (loadedSigBmp != null && !loadedSigBmp.isRecycled) {
-                                    val xPx = (sig.xNorm * canvasSize.width).roundToInt()
-                                    val yPx = (sig.yNorm * canvasSize.height).roundToInt()
-                                    val wDp = ((sig.widthNorm * canvasSize.width) / androidx.compose.ui.platform.LocalDensity.current.density).dp
-                                    val hDp = ((sig.heightNorm * canvasSize.height) / androidx.compose.ui.platform.LocalDensity.current.density).dp
+                                    val loadedSigBmp = sigBmp
+                                    if (loadedSigBmp != null && !loadedSigBmp.isRecycled) {
+                                        val xPx = (sig.xNorm * canvasSize.width).roundToInt()
+                                        val yPx = (sig.yNorm * canvasSize.height).roundToInt()
+                                        val wDp = ((sig.widthNorm * canvasSize.width) / densityPx).dp
+                                        val hDp = ((sig.heightNorm * canvasSize.height) / densityPx).dp
 
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset(xPx, yPx) }
-                                            .size(width = wDp.coerceAtLeast(60.dp), height = hDp.coerceAtLeast(32.dp))
-                                            .border(1.dp, Color(0xFFE53935).copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                            .pointerInput(sig.id) {
-                                                detectDragGestures { change, drag ->
-                                                    change.consume()
-                                                    val idx = sigPlacements.indexOfFirst { it.id == sig.id }
-                                                    if (idx >= 0) {
-                                                        val cur = sigPlacements[idx]
-                                                        sigPlacements[idx] = cur.copy(
-                                                            xNorm = (cur.xNorm + drag.x / canvasSize.width).coerceIn(0f, 1f - cur.widthNorm),
-                                                            yNorm = (cur.yNorm + drag.y / canvasSize.height).coerceIn(0f, 1f - cur.heightNorm)
-                                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .offset { IntOffset(xPx, yPx) }
+                                                .size(width = wDp.coerceAtLeast(60.dp), height = hDp.coerceAtLeast(32.dp))
+                                                .border(1.dp, sigBorderColor.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                                .pointerInput(sig.id) {
+                                                    detectDragGestures { change, drag ->
+                                                        change.consume()
+                                                        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@detectDragGestures
+                                                        val idx = sigPlacements.indexOfFirst { it.id == sig.id }
+                                                        if (idx >= 0) {
+                                                            val cur = sigPlacements[idx]
+                                                            sigPlacements[idx] = cur.copy(
+                                                                xNorm = (cur.xNorm + drag.x / canvasSize.width).coerceIn(0f, 1f - cur.widthNorm),
+                                                                yNorm = (cur.yNorm + drag.y / canvasSize.height).coerceIn(0f, 1f - cur.heightNorm)
+                                                            )
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            .clickable {
-                                                if (activeTool == AnnotatorTool.ERASER) {
-                                                    sigPlacements.remove(sig)
-                                                    undoStack.add(AnnotatorUndoOp.RemoveSig(sig))
-                                                    redoStack.clear()
+                                                .clickable {
+                                                    if (activeTool == AnnotatorTool.ERASER) {
+                                                        sigPlacements.remove(sig)
+                                                        undoStack.add(AnnotatorUndoOp.RemoveSig(sig))
+                                                        redoStack.clear()
+                                                    }
                                                 }
+                                        ) {
+                                            val sigImage = remember(loadedSigBmp) {
+                                                loadedSigBmp.takeIf { !it.isRecycled }?.asImageBitmap()
                                             }
-                                    ) {
-                                        Image(
-                                            bitmap = loadedSigBmp.asImageBitmap(),
-                                            contentDescription = "Placed signature",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Fit
-                                        )
+                                            if (sigImage != null) {
+                                                Image(
+                                                    bitmap = sigImage,
+                                                    contentDescription = "Placed signature",
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = ContentScale.Fit
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -974,9 +1007,12 @@ fun PdfAnnotatorScreen(
                                 modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (loadedVaultBmp != null && !loadedVaultBmp.isRecycled) {
+                                val vaultImage = remember(loadedVaultBmp) {
+                                    loadedVaultBmp?.takeIf { !it.isRecycled }?.asImageBitmap()
+                                }
+                                if (vaultImage != null) {
                                     Image(
-                                        bitmap = loadedVaultBmp.asImageBitmap(),
+                                        bitmap = vaultImage,
                                         contentDescription = sig.name,
                                         modifier = Modifier
                                             .size(width = 110.dp, height = 48.dp)

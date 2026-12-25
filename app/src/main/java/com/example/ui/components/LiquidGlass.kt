@@ -49,7 +49,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compress
@@ -57,15 +56,18 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.SpaceDashboard
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
@@ -139,17 +141,17 @@ fun LiquidGlassBackdrop(
         if (isDark) {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFF070C10),
-                    Color(0xFF0C161D),
-                    Color(0xFF080E12)
+                    Color(0xFF02050B),
+                    Color(0xFF070E1C),
+                    Color(0xFF03060E)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color(0xFFF1F7F5),
-                    Color(0xFFE7F1EE),
-                    Color(0xFFDFECE8)
+                    Color(0xFFF2F4F8),
+                    Color(0xFFF7F7FA),
+                    Color(0xFFF0F2F7)
                 )
             )
         }
@@ -157,51 +159,30 @@ fun LiquidGlassBackdrop(
     val drawOrbsModifier = if (reducedEffects) {
         Modifier
     } else {
-        val driftTransition = rememberInfiniteTransition(label = "backdrop_aurora")
-        val orbPulse by driftTransition.animateFloat(
-            initialValue = 0.88f,
-            targetValue = 1.12f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "orb_pulse"
-        )
         Modifier.drawWithCache {
-            val topLeftCenter = Offset(size.width * 0.14f, size.height * 0.08f)
-            val topLeftRadius = (size.width * 0.74f).coerceAtLeast(1f)
+            val topLeftCenter = Offset(size.width * 0.16f, size.height * 0.05f)
+            val topLeftRadius = (size.width * 0.72f).coerceAtLeast(1f)
             val topLeftBrush = Brush.radialGradient(
                 colors = listOf(
-                    DeloCrimson.copy(alpha = if (isDark) 0.15f else 0.07f),
+                    DeloCrimson.copy(alpha = if (isDark) 0.055f else 0.032f),
                     Color.Transparent
                 ),
                 center = topLeftCenter,
                 radius = topLeftRadius
             )
-            val topRightCenter = Offset(size.width * 0.88f, size.height * 0.24f)
-            val topRightRadius = (size.width * 0.60f).coerceAtLeast(1f)
-            val topRightBrush = Brush.radialGradient(
+            val bottomRightCenter = Offset(size.width * 0.88f, size.height * 0.90f)
+            val bottomRightRadius = (size.width * 0.65f).coerceAtLeast(1f)
+            val bottomRightBrush = Brush.radialGradient(
                 colors = listOf(
-                    DeloSapphire.copy(alpha = if (isDark) 0.12f else 0.055f),
+                    DeloSapphire.copy(alpha = if (isDark) 0.04f else 0.02f),
                     Color.Transparent
                 ),
-                center = topRightCenter,
-                radius = topRightRadius
-            )
-            val bottomCenter = Offset(size.width * 0.5f, size.height * 0.88f)
-            val bottomRadius = (size.width * 0.68f).coerceAtLeast(1f)
-            val bottomBrush = Brush.radialGradient(
-                colors = listOf(
-                    ToolBadgeViolet.copy(alpha = if (isDark) 0.09f else 0.035f),
-                    Color.Transparent
-                ),
-                center = bottomCenter,
-                radius = bottomRadius
+                center = bottomRightCenter,
+                radius = bottomRightRadius
             )
             onDrawBehind {
-                drawCircle(brush = topLeftBrush, radius = topLeftRadius * orbPulse, center = topLeftCenter)
-                drawCircle(brush = topRightBrush, radius = topRightRadius * (2f - orbPulse), center = topRightCenter)
-                drawCircle(brush = bottomBrush, radius = bottomRadius, center = bottomCenter)
+                drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
+                drawCircle(brush = bottomRightBrush, radius = bottomRightRadius, center = bottomRightCenter)
             }
         }
     }
@@ -244,8 +225,8 @@ fun LiquidGlassCard(
     val scaleState = if (isInteractive) {
         animateFloatAsState(
             targetValue = when {
-                pressed -> 0.94f
-                focused || hovered -> 1.02f
+                pressed -> 0.96f
+                focused || hovered -> 1.01f
                 else -> 1f
             },
             animationSpec = DeloMotion.pressSpring(),
@@ -254,134 +235,79 @@ fun LiquidGlassCard(
     } else null
 
     val backgroundModifier = if (reducedEffects) {
-        val solidFill = remember(isDark, selected, hovered, focused, accentBorderColor) {
+        val solidFill = remember(isDark, selected, hovered, focused) {
             if (isDark) {
                 when {
-                    selected -> Color(0xFF173036)
-                    hovered || focused -> Color(0xFF1B2E39)
-                    else -> Color(0xFF111E26)
+                    selected -> Color(0xFF12234A)
+                    hovered || focused -> Color(0xFF111E3A)
+                    else -> Color(0xFF0A1326)
                 }
             } else {
                 when {
-                    selected -> Color(0xFFE3F5EE)
-                    hovered || focused -> Color(0xFFF3FAF8)
+                    selected -> Color(0xFFE5EAF6)
+                    hovered || focused -> Color(0xFFF3F5FA)
                     else -> Color.White
                 }
             }
         }
         val solidBorder = remember(isDark, selected, focused, hovered, accentBorderColor) {
             when {
-                focused -> if (isDark) DeloSapphireLight else DeloSapphireInk
-                selected && accentBorderColor != null -> accentBorderColor.copy(alpha = 0.78f)
-                hovered -> (if (isDark) DeloSapphireLight else DeloSapphireInk).copy(alpha = 0.55f)
-                isDark -> Color.White.copy(alpha = 0.14f)
-                else -> Color(0xFFCBD5E1)
+                focused -> if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk
+                selected -> (accentBorderColor ?: if (isDark) DeloCrimson else DeloCrimsonInk).copy(alpha = 0.78f)
+                hovered -> (if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk).copy(alpha = 0.45f)
+                isDark -> Color(0xFF223458)
+                else -> Color(0xFFCBD2DF)
             }
         }
         val bw = when {
             focused -> 2.dp
-            selected || hovered -> 1.5.dp
-            else -> 1.dp
+            selected || hovered -> 1.25.dp
+            else -> 0.75.dp
         }
         Modifier
             .background(solidFill, shape)
             .border(width = bw, color = solidBorder, shape = shape)
     } else {
-        val fillBrush = remember(isDark, selected, hovered, focused, accentBorderColor) {
+        val fillColor = remember(isDark, selected, hovered, focused) {
             if (isDark) {
                 when {
-                    selected -> Brush.linearGradient(
-                        listOf(
-                            (accentBorderColor ?: DeloCrimson).copy(alpha = 0.26f),
-                            Color(0xFF122029).copy(alpha = 0.94f)
-                        )
-                    )
-                    hovered || focused -> Brush.linearGradient(
-                        listOf(
-                            Color(0xFF1B2E39).copy(alpha = 0.94f),
-                            Color(0xFF111E26).copy(alpha = 0.92f)
-                        )
-                    )
-                    else -> Brush.linearGradient(
-                        listOf(
-                            Color(0xFF14222B).copy(alpha = 0.90f),
-                            Color(0xFF0E171E).copy(alpha = 0.86f)
-                        )
-                    )
+                    selected -> Color(0xFF12234A).copy(alpha = 0.94f)
+                    hovered || focused -> Color(0xFF111E3A).copy(alpha = 0.96f)
+                    else -> Color(0xFF0A1326).copy(alpha = 0.94f)
                 }
             } else {
                 when {
-                    selected -> Brush.linearGradient(
-                        listOf(
-                            (accentBorderColor ?: DeloSapphireInk).copy(alpha = 0.09f),
-                            Color.White
-                        )
-                    )
-                    hovered || focused -> Brush.linearGradient(
-                        listOf(
-                            Color.White,
-                            Color(0xFFF0F5FD)
-                        )
-                    )
-                    else -> Brush.linearGradient(
-                        listOf(
-                            Color.White,
-                            Color(0xFFFAFBFD)
-                        )
-                    )
+                    selected -> Color(0xFFE5EAF6)
+                    hovered || focused -> Color(0xFFF6F7FB)
+                    else -> Color.White
                 }
             }
         }
-        val borderBrush = remember(isDark, selected, focused, hovered, accentBorderColor) {
+        val borderColor = remember(isDark, selected, focused, hovered, accentBorderColor) {
             when {
-                focused -> Brush.linearGradient(
-                    if (isDark) listOf(DeloSapphireLight, DeloSapphire)
-                    else listOf(DeloSapphireInk, DeloSapphireDark)
-                )
-                selected && accentBorderColor != null -> Brush.linearGradient(
-                    listOf(
-                        accentBorderColor.copy(alpha = 0.90f),
-                        accentBorderColor.copy(alpha = 0.50f)
-                    )
-                )
-                hovered -> Brush.linearGradient(
-                    if (isDark) {
-                        listOf(DeloSapphireLight.copy(alpha = 0.72f), DeloSapphire.copy(alpha = 0.36f))
-                    } else {
-                        listOf(DeloSapphireInk.copy(alpha = 0.60f), DeloSapphireInk.copy(alpha = 0.30f))
-                    }
-                )
-                isDark -> Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.24f),
-                        Color.White.copy(alpha = 0.09f),
-                        Color.White.copy(alpha = 0.04f)
-                    )
-                )
-                else -> Brush.linearGradient(
-                    listOf(
-                        Color(0xFFD7E0ED),
-                        Color(0xFFCBD6E6)
-                    )
-                )
+                focused -> if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk
+                selected -> (accentBorderColor ?: if (isDark) DeloCrimson else DeloCrimsonInk).copy(alpha = 0.78f)
+                hovered -> (if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk).copy(alpha = 0.45f)
+                isDark -> Color(0xFF223458)
+                else -> Color(0xFFCBD2DF)
             }
         }
         val borderWidth = when {
             focused -> 2.dp
-            selected || hovered -> 1.5.dp
-            else -> 1.dp
+            selected || hovered -> 1.25.dp
+            else -> 0.75.dp
         }
         Modifier
-            .background(fillBrush, shape)
-            .border(width = borderWidth, brush = borderBrush, shape = shape)
+            .background(fillColor, shape)
+            .border(width = borderWidth, color = borderColor, shape = shape)
     }
 
     val cardShadowModifier = if (!isDark && !reducedEffects) {
         Modifier.shadow(
-            elevation = if (selected || hovered || focused) 6.dp else 3.dp,
+            elevation = if (selected || hovered || focused) 4.dp else 1.5.dp,
             shape = shape,
-            ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
-            spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+            ambientColor = Color.Black.copy(alpha = 0.08f),
+            spotColor = Color.Black.copy(alpha = 0.08f)
         )
     } else Modifier
 
@@ -440,85 +366,37 @@ fun LiquidGlassCircleWell(
 
     val scaleState = animateFloatAsState(
         targetValue = when {
-            pressed -> 0.88f
-            focused || hovered -> 1.07f
+            pressed -> 0.92f
+            focused || hovered -> 1.05f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
         label = "circle_glass_press"
     )
 
-    val circleSurfaceModifier = if (reducedEffects) {
+    val circleSurfaceModifier = remember(isDark, hovered, focused, reducedEffects) {
         val fill = if (isDark) {
-            if (hovered || focused) Color(0xFF1B2E39) else Color(0xFF122028)
+            if (hovered || focused) Color(0xFF111E3A) else Color(0xFF0A1326)
         } else {
-            if (hovered || focused) Color(0xFFE4F4EE) else Color.White
+            if (hovered || focused) Color(0xFFF2F4F9) else Color.White
         }
         val rim = when {
-            focused -> if (isDark) DeloCrimson else DeloCrimsonInk
-            hovered -> (if (isDark) DeloCrimson else DeloCrimsonInk).copy(alpha = 0.6f)
-            isDark -> Color.White.copy(alpha = 0.16f)
-            else -> Color(0xFFC0D6D2)
+            focused -> if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk
+            hovered -> (if (isDark) Color(0xFFC9A45C) else DeloCrimsonInk).copy(alpha = 0.48f)
+            isDark -> Color(0xFF223458)
+            else -> Color(0xFFCBD2DF)
         }
         Modifier
             .background(fill, CircleShape)
-            .border(if (focused) 2.dp else 1.dp, rim, CircleShape)
-    } else {
-        val fillBrush = remember(isDark, hovered, focused) {
-            if (isDark) {
-                Brush.linearGradient(
-                    listOf(
-                        Color(if (hovered || focused) 0xFF213743 else 0xFF1A2C36).copy(alpha = 0.92f),
-                        Color(0xFF0F1B22).copy(alpha = 0.88f)
-                    )
-                )
-            } else {
-                Brush.linearGradient(
-                    listOf(
-                        Color.White,
-                        Color(if (hovered || focused) 0xFFE2F2EC else 0xFFF1F7F5)
-                    )
-                )
-            }
-        }
-        val rimBrush = remember(isDark, focused, hovered) {
-            when {
-                focused -> Brush.linearGradient(
-                    if (isDark) listOf(DeloSapphireLight, DeloSapphire)
-                    else listOf(DeloSapphireInk, DeloSapphireDark)
-                )
-                hovered -> Brush.linearGradient(
-                    if (isDark) {
-                        listOf(DeloSapphireLight.copy(alpha = 0.75f), DeloSapphire.copy(alpha = 0.4f))
-                    } else {
-                        listOf(DeloSapphireInk.copy(alpha = 0.65f), DeloSapphireInk.copy(alpha = 0.35f))
-                    }
-                )
-                isDark -> Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.08f)
-                    )
-                )
-                else -> Brush.linearGradient(
-                    listOf(
-                        Color(0xFFD5DFED),
-                        Color(0xFFC3CEE0)
-                    )
-                )
-            }
-        }
-        Modifier
-            .background(fillBrush, CircleShape)
-            .border(if (focused) 2.dp else 1.dp, rimBrush, CircleShape)
+            .border(if (focused) 2.dp else 0.75.dp, rim, CircleShape)
     }
 
     val circleShadowModifier = if (!isDark && !reducedEffects) {
         Modifier.shadow(
-            elevation = if (hovered || focused) 6.dp else 3.dp,
+            elevation = if (hovered || focused) 4.dp else 1.5.dp,
             shape = CircleShape,
-            ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
-            spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+            ambientColor = Color.Black.copy(alpha = 0.08f),
+            spotColor = Color.Black.copy(alpha = 0.08f)
         )
     } else Modifier
 
@@ -560,36 +438,21 @@ fun LiquidGlassBottomBar(
     currentSection: BottomSection,
     onSelectSection: (BottomSection) -> Unit,
     onCreateClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isWatch: Boolean = false
 ) {
     val isDark = LocalDeloDarkTheme.current
-    val reducedEffects = LocalReducedGlassEffects.current
-    val barBg = remember(isDark) {
-        if (isDark) {
-            Brush.verticalGradient(
-                listOf(
-                    Color(0xFF122028).copy(alpha = 0.95f),
-                    Color(0xFF0B141A).copy(alpha = 0.98f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.96f),
-                    Color(0xFFF1F7F5).copy(alpha = 0.99f)
-                )
-            )
-        }
-    }
-    val topRim = if (isDark) DeloCrimson.copy(alpha = 0.24f) else Color(0xFFC0D6D2)
+    val primaryAccent = if (isDark) DeloCrimson else DeloCrimsonInk
+    val barBg = if (isDark) Color(0xFF070E1D).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
+    val topRim = if (isDark) Color(0xFF243559) else Color(0xFFCBD2DF)
     val orbInteraction = remember { MutableInteractionSource() }
     val orbPressed by orbInteraction.collectIsPressedAsState()
     val orbHovered by orbInteraction.collectIsHoveredAsState()
     var orbFocused by remember { mutableStateOf(false) }
     val orbScale by animateFloatAsState(
         targetValue = when {
-            orbPressed -> 0.85f
-            orbFocused || orbHovered -> 1.08f
+            orbPressed -> 0.92f
+            orbFocused || orbHovered -> 1.05f
             else -> 1f
         },
         animationSpec = DeloMotion.pressSpring(),
@@ -605,6 +468,72 @@ fun LiquidGlassBottomBar(
         label = "create_orb_rotate"
     )
 
+    if (isWatch) {
+        // Watch-safe minimalist bar: 48dp touch targets, no overlapping FAB
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(52.dp)
+                .background(barBg)
+                .drawBehind {
+                    drawLine(
+                        color = topRim,
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, 0f),
+                        strokeWidth = 0.75.dp.toPx()
+                    )
+                }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            WatchBarIconButton(
+                selected = currentSection == BottomSection.HOME,
+                icon = if (currentSection == BottomSection.HOME) Icons.Filled.SpaceDashboard else Icons.Outlined.SpaceDashboard,
+                contentDescription = "Home",
+                tag = "bottom_nav_home",
+                onClick = { onSelectSection(BottomSection.HOME) }
+            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .padding(6.dp)
+                    .graphicsLayer {
+                        scaleX = orbScale
+                        scaleY = orbScale
+                    }
+                    .clip(CircleShape)
+                    .background(primaryAccent)
+                    .onFocusChanged { orbFocused = it.isFocused }
+                    .focusable(interactionSource = orbInteraction)
+                    .clickable(
+                        interactionSource = orbInteraction,
+                        indication = androidx.compose.material3.ripple(bounded = true),
+                        role = Role.Button,
+                        onClick = onCreateClick
+                    )
+                    .testTag("home_fab_create"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "Create PDF",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            WatchBarIconButton(
+                selected = currentSection == BottomSection.FILES,
+                icon = if (currentSection == BottomSection.FILES) Icons.Filled.FolderCopy else Icons.Outlined.FolderCopy,
+                contentDescription = "Files",
+                tag = "bottom_nav_files",
+                onClick = { onSelectSection(BottomSection.FILES) }
+            )
+        }
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -614,14 +543,14 @@ fun LiquidGlassBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(64.dp)
                 .background(barBg)
                 .drawBehind {
                     drawLine(
                         color = topRim,
                         start = Offset(0f, 0f),
                         end = Offset(size.width, 0f),
-                        strokeWidth = 1.dp.toPx()
+                        strokeWidth = 0.75.dp.toPx()
                     )
                 }
                 .padding(horizontal = 24.dp),
@@ -638,7 +567,7 @@ fun LiquidGlassBottomBar(
                 modifier = Modifier.weight(1f)
             )
 
-            Spacer(modifier = Modifier.width(88.dp))
+            Spacer(modifier = Modifier.width(84.dp))
 
             BottomNavTabItem(
                 label = "Files",
@@ -651,66 +580,25 @@ fun LiquidGlassBottomBar(
             )
         }
 
-        val orbHaloAlphaState = if (reducedEffects) {
-            null
-        } else {
-            val haloTransition = rememberInfiniteTransition(label = "create_orb_halo")
-            haloTransition.animateFloat(
-                initialValue = 0.18f,
-                targetValue = 0.42f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(2200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "orb_halo_alpha"
-            )
-        }
-
         Box(
             modifier = Modifier
-                .offset(y = (-22).dp)
+                .offset(y = (-20).dp)
                 .graphicsLayer {
                     scaleX = orbScale
                     scaleY = orbScale
                 }
-                .size(60.dp)
-                .drawBehind {
-                    val haloAlpha = orbHaloAlphaState?.value ?: 0f
-                    if (haloAlpha > 0f) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    DeloCrimson.copy(alpha = haloAlpha),
-                                    DeloSapphire.copy(alpha = haloAlpha * 0.45f),
-                                    Color.Transparent
-                                )
-                            ),
-                            radius = size.minDimension * 0.85f
-                        )
-                    }
-                }
+                .size(56.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = if (isDark) 6.dp else 8.dp,
                     shape = CircleShape,
-                    ambientColor = DeloCrimson,
-                    spotColor = DeloSapphire
+                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                    spotColor = primaryAccent.copy(alpha = 0.28f)
                 )
                 .clip(CircleShape)
-                .background(
-                    brush = Brush.linearGradient(
-                        listOf(DeloCrimson, DeloSapphire, DeloSapphireDark)
-                    ),
-                    shape = CircleShape
-                )
+                .background(primaryAccent, CircleShape)
                 .border(
-                    width = if (orbFocused) 2.5.dp else 1.5.dp,
-                    brush = if (orbFocused || orbHovered) {
-                        Brush.linearGradient(listOf(Color.White, Color.White.copy(alpha = 0.85f)))
-                    } else {
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.15f))
-                        )
-                    },
+                    width = if (orbFocused) 2.dp else 0.75.dp,
+                    color = if (orbFocused) Color.White else Color.White.copy(alpha = 0.35f),
                     shape = CircleShape
                 )
                 .onFocusChanged { orbFocused = it.isFocused }
@@ -730,10 +618,39 @@ fun LiquidGlassBottomBar(
                 contentDescription = "Create PDF",
                 tint = Color.White,
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .graphicsLayer { rotationZ = orbIconRotation }
             )
         }
+    }
+}
+
+@Composable
+private fun WatchBarIconButton(
+    selected: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val isDark = LocalDeloDarkTheme.current
+    val activeColor = if (isDark) DeloCrimson else DeloCrimsonInk
+    val tint = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (selected) activeColor.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -748,66 +665,60 @@ fun LiquidGlassNavigationRail(
     onCreateClick: () -> Unit,
     onToolsHubClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPrivacyClick: () -> Unit = {},
+    onOpenSourceClick: () -> Unit = {}
 ) {
     val isDark = LocalDeloDarkTheme.current
-    val railBg = remember(isDark) {
-        if (isDark) {
-            Brush.horizontalGradient(
-                listOf(
-                    Color(0xFF0B141A).copy(alpha = 0.96f),
-                    Color(0xFF122028).copy(alpha = 0.92f)
-                )
-            )
-        } else {
-            Brush.horizontalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.98f),
-                    Color(0xFFF1F7F5).copy(alpha = 0.96f)
-                )
-            )
-        }
-    }
-    val rightRim = if (isDark) DeloCrimson.copy(alpha = 0.18f) else Color(0xFFC0D6D2)
+    val primaryAccent = if (isDark) DeloCrimson else DeloCrimsonInk
+    val railBg = if (isDark) Color(0xFF070E1D).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
+    val rightRim = if (isDark) Color(0xFF243559) else Color(0xFFCBD2DF)
     val orbInteraction = remember { MutableInteractionSource() }
+    val orbPressed by orbInteraction.collectIsPressedAsState()
     var orbFocused by remember { mutableStateOf(false) }
+    val orbScale by animateFloatAsState(
+        targetValue = if (orbPressed) 0.92f else 1f,
+        animationSpec = DeloMotion.pressSpring(),
+        label = "rail_create_scale"
+    )
 
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .width(if (isTv) 104.dp else 88.dp)
+            .width(if (isTv) 104.dp else 84.dp)
             .background(railBg)
             .drawBehind {
                 drawLine(
                     color = rightRim,
                     start = Offset(size.width, 0f),
                     end = Offset(size.width, size.height),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = 0.75.dp.toPx()
                 )
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(vertical = if (isTv) 24.dp else 16.dp, horizontal = 10.dp),
+            .padding(vertical = if (isTv) 24.dp else 16.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(52.dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                }
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = if (isDark) 4.dp else 6.dp,
                     shape = CircleShape,
-                    ambientColor = DeloCrimson,
-                    spotColor = DeloSapphire
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    spotColor = primaryAccent.copy(alpha = 0.24f)
                 )
                 .clip(CircleShape)
-                .background(
-                    brush = Brush.linearGradient(listOf(DeloCrimson, DeloSapphire, DeloSapphireDark)),
-                    shape = CircleShape
-                )
+                .background(primaryAccent, CircleShape)
                 .border(
-                    width = if (orbFocused) 2.5.dp else 1.5.dp,
-                    color = if (orbFocused) Color.White else Color.White.copy(alpha = 0.45f),
+                    width = if (orbFocused) 2.dp else 0.75.dp,
+                    color = if (orbFocused) Color.White else Color.White.copy(alpha = 0.30f),
                     shape = CircleShape
                 )
                 .onFocusChanged { orbFocused = it.isFocused }
@@ -826,11 +737,11 @@ fun LiquidGlassNavigationRail(
                 imageVector = Icons.Filled.Add,
                 contentDescription = "Create PDF",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         RailNavItem(
             label = "Home",
@@ -853,13 +764,31 @@ fun LiquidGlassNavigationRail(
         RailNavItem(
             label = "Tools",
             selected = false,
-            selectedIcon = Icons.Filled.AutoFixHigh,
-            unselectedIcon = Icons.Outlined.AutoFixHigh,
+            selectedIcon = Icons.Filled.Tune,
+            unselectedIcon = Icons.Outlined.Tune,
             tag = "rail_nav_tools",
             onClick = onToolsHubClick
         )
 
         Spacer(modifier = Modifier.weight(1f))
+
+        RailNavItem(
+            label = "Privacy",
+            selected = false,
+            selectedIcon = Icons.Filled.PrivacyTip,
+            unselectedIcon = Icons.Outlined.PrivacyTip,
+            tag = "rail_nav_privacy",
+            onClick = onPrivacyClick
+        )
+
+        RailNavItem(
+            label = "Source",
+            selected = false,
+            selectedIcon = Icons.Filled.Code,
+            unselectedIcon = Icons.Outlined.Code,
+            tag = "rail_nav_open_source",
+            onClick = onOpenSourceClick
+        )
 
         RailNavItem(
             label = "Settings",
@@ -938,8 +867,8 @@ private fun RailNavItem(
         AnimatedContent(
             targetState = selected,
             transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(DeloMotion.heroPopSpring(), initialScale = 0.72f)) togetherWith
-                    (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.82f))
+                (fadeIn(tween(220, easing = DeloMotion.SilkEase)) + scaleIn(DeloMotion.liquidSpring(), initialScale = 0.80f)) togetherWith
+                    (fadeOut(tween(150, easing = DeloMotion.AppleEase)) + scaleOut(tween(150, easing = DeloMotion.AppleEase), targetScale = 0.88f))
             },
             label = "rail_icon_morph"
         ) { isSel ->
@@ -1045,20 +974,15 @@ private fun BottomNavTabItem(
                         scaleY = (0.82f + 0.18f * pillProgress).coerceAtLeast(0.1f)
                     }
                     .background(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                DeloCrimson.copy(alpha = if (isDark) 0.24f else 0.14f),
-                                DeloSapphire.copy(alpha = if (isDark) 0.18f else 0.10f)
-                            )
-                        ),
+                        color = activeColor.copy(alpha = if (isDark) 0.18f else 0.12f),
                         shape = RoundedCornerShape(15.dp)
                     )
             )
             AnimatedContent(
                 targetState = selected,
                 transitionSpec = {
-                    (fadeIn(tween(180)) + scaleIn(DeloMotion.heroPopSpring(), initialScale = 0.72f)) togetherWith
-                        (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.82f))
+                    (fadeIn(tween(220, easing = DeloMotion.SilkEase)) + scaleIn(DeloMotion.liquidSpring(), initialScale = 0.80f)) togetherWith
+                        (fadeOut(tween(150, easing = DeloMotion.AppleEase)) + scaleOut(tween(150, easing = DeloMotion.AppleEase), targetScale = 0.88f))
                 },
                 label = "bottom_tab_icon_morph"
             ) { isSel ->
@@ -1370,8 +1294,8 @@ fun DeloDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = LocalDeloDarkTheme.current
-    val containerColor = if (isDark) Color(0xFF1A2130) else Color.White
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFCBD5E1)
+    val containerColor = if (isDark) Color(0xFF0A1326) else Color.White
+    val borderColor = if (isDark) Color(0xFF243559) else Color(0xFFCBD2DF)
 
     DropdownMenu(
         expanded = expanded,

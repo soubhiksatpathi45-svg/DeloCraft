@@ -143,9 +143,12 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            preferences.collect { prefs ->
-                _uiState.update { it.copy(isGridView = prefs.isGridView) }
-            }
+            preferences
+                .map { it.isGridView }
+                .distinctUntilChanged()
+                .collect { isGrid ->
+                    _uiState.update { it.copy(isGridView = isGrid) }
+                }
         }
         refreshDevicePdfs(force = true)
     }
@@ -358,7 +361,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             return list.sortedByDescending { it.lastOpenedAt }
         }
         val comparator = when (sort.field) {
-            SortField.NAME -> compareBy<PdfDocument> { it.displayName.lowercase() }
+            SortField.NAME -> compareBy<PdfDocument> { it.displayName.lowercase(Locale.ROOT) }
             SortField.MODIFIED_DATE -> compareBy { it.modifiedAt }
             SortField.CREATED_DATE -> compareBy { it.createdAt }
             SortField.FILE_SIZE -> compareBy { it.fileSizeBytes }

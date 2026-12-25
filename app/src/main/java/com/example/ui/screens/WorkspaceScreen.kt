@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -257,7 +256,7 @@ fun WorkspaceScreen(
                                 ) {
                                     DeloDropdownMenuItem(
                                         text = "Filter All",
-                                        leadingIcon = Icons.Filled.AutoFixHigh,
+                                        leadingIcon = Icons.Filled.Tune,
                                         onClick = {
                                             showMoreMenu = false
                                             showBatchFilterDialog = true

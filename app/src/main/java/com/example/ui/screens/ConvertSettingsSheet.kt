@@ -305,11 +305,11 @@ fun ConvertSettingsSheet(
                 transitionSpec = {
                     val forward = targetState.ordinal >= initialState.ordinal
                     val dir = if (forward) 1 else -1
-                    (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
-                        slideInHorizontally(tween(320, easing = DeloMotion.SilkEase)) { dir * it / 5 } +
-                        scaleIn(tween(300, easing = DeloMotion.SilkEase), initialScale = 0.97f)) togetherWith
-                        (fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
-                            slideOutHorizontally(tween(260, easing = DeloMotion.SilkEase)) { -dir * it / 6 })
+                    (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
+                        slideInHorizontally(tween(330, easing = DeloMotion.SilkEase)) { dir * it / 8 } +
+                        scaleIn(tween(320, easing = DeloMotion.SilkEase), initialScale = 0.978f)) togetherWith
+                        (fadeOut(tween(210, easing = DeloMotion.AppleEase)) +
+                            slideOutHorizontally(tween(270, easing = DeloMotion.AppleEase)) { -dir * it / 9 })
                 },
                 label = "convert_sheet_view",
                 modifier = Modifier
@@ -429,8 +429,8 @@ fun ConvertSettingsSheet(
 
                                     AnimatedVisibility(
                                         visible = protectWithPassword,
-                                        enter = expandVertically(tween(200, easing = DeloMotion.AppleEase)) + fadeIn(tween(180)),
-                                        exit = shrinkVertically(tween(160, easing = DeloMotion.AppleEase)) + fadeOut(tween(140))
+                                        enter = expandVertically(tween(250, easing = DeloMotion.SilkEase)) + fadeIn(tween(230, easing = DeloMotion.SilkEase)),
+                                        exit = shrinkVertically(tween(200, easing = DeloMotion.AppleEase)) + fadeOut(tween(170, easing = DeloMotion.AppleEase))
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -590,8 +590,8 @@ fun ConvertSettingsSheet(
                             // Expandable Live Preview & Advanced Layout Options
                             AnimatedVisibility(
                                 visible = showPreviewAndAdvanced,
-                                enter = expandVertically(tween(240, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                                enter = expandVertically(tween(270, easing = DeloMotion.SilkEase)) + fadeIn(tween(240, easing = DeloMotion.SilkEase)),
+                                exit = shrinkVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeOut(tween(180, easing = DeloMotion.AppleEase))
                             ) {
                                 Column(
                                     modifier = Modifier.padding(top = 4.dp),

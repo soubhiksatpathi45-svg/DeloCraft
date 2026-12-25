@@ -9,6 +9,7 @@ import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,11 +17,17 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -88,9 +95,10 @@ class MainActivity : ComponentActivity() {
                         it.physicalHeight == currentMode.physicalHeight
                 }
                 .maxByOrNull { it.refreshRate }
-            if (bestMode != null && bestMode.refreshRate > currentMode.refreshRate + 1f) {
+            if (bestMode != null) {
                 window.attributes = window.attributes.apply {
                     preferredDisplayModeId = bestMode.modeId
+                    preferredRefreshRate = bestMode.refreshRate
                 }
             }
         }
@@ -126,6 +134,14 @@ class MainActivity : ComponentActivity() {
                 reducedGlassEffects = profile.reducedGlassEffects
             ) {
                 val navController = rememberNavController()
+                val safePopBackStack: () -> Unit = {
+                    val entry = navController.currentBackStackEntry
+                    if (entry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
+                        navController.previousBackStackEntry != null
+                    ) {
+                        navController.popBackStack()
+                    }
+                }
                 val navMs = profile.navTransitionDurationMs
 
                 val homeViewModel: HomeViewModel = viewModel(
@@ -135,8 +151,59 @@ class MainActivity : ComponentActivity() {
                     factory = SharedWorkspaceViewModel.factory(context, appContainer)
                 )
 
+                val splashRevealStarted = remember { mutableStateOf(false) }
                 val splashCompleted = remember { mutableStateOf(false) }
+                val splashAudioFinished = remember { mutableStateOf(false) }
+                val revealProgress = remember { Animatable(0f) }
                 val pendingIncomingDocId = remember { mutableStateOf<Long?>(null) }
+
+                val startDestination = remember {
+                    if (StoragePermissionHelper.hasFileManagerPermission(context)) {
+                        DeloRoute.Home
+                    } else {
+                        DeloRoute.PermissionGate
+                    }
+                }
+
+                // Drive a silky GPU-only zoom-through dissolve overlapping the final music tail
+                val silkEase = remember { DeloMotion.SilkEase }
+                val appleLaunchEase = remember { DeloMotion.AppleEase }
+                val densityPx = LocalDensity.current.density
+
+                LaunchedEffect(splashRevealStarted.value) {
+                    if (splashRevealStarted.value) {
+                        revealProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = if (profile.reducedGlassEffects) 360 else 640,
+                                easing = silkEase
+                            )
+                        )
+                        if (splashAudioFinished.value) {
+                            splashCompleted.value = true
+                            val docId = pendingIncomingDocId.value
+                            if (docId != null) {
+                                pendingIncomingDocId.value = null
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LaunchedEffect(splashAudioFinished.value) {
+                    if (splashAudioFinished.value && revealProgress.value >= 0.999f) {
+                        splashCompleted.value = true
+                        val docId = pendingIncomingDocId.value
+                        if (docId != null) {
+                            pendingIncomingDocId.value = null
+                            navController.navigate(DeloRoute.PdfReader(docId)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
 
                 // Handle external "Open with DeloCraft" / Share PDF intents safely once per intent
                 val incomingUri = pendingIncomingPdfUri.value
@@ -158,97 +225,85 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val silkEase = remember { DeloMotion.SilkEase }
-                val appleLaunchEase = remember { DeloMotion.AppleEase }
-                val popMs = (navMs * 0.90f).toInt()
-                NavHost(
-                    navController = navController,
-                    startDestination = DeloRoute.Splash,
-                    enterTransition = {
-                        fadeIn(tween((navMs * 0.72f).toInt(), easing = silkEase)) +
-                            scaleIn(tween(navMs, easing = silkEase), initialScale = 0.96f) +
-                            slideInHorizontally(tween(navMs, easing = silkEase)) { it / 3 }
-                    },
-                    exitTransition = {
-                        fadeOut(tween((navMs * 0.80f).toInt(), easing = appleLaunchEase), targetAlpha = 0.35f) +
-                            scaleOut(tween(navMs, easing = silkEase), targetScale = 0.94f) +
-                            slideOutHorizontally(tween(navMs, easing = silkEase)) { -it / 6 }
-                    },
-                    popEnterTransition = {
-                        fadeIn(tween((popMs * 0.85f).toInt(), easing = silkEase), initialAlpha = 0.35f) +
-                            scaleIn(tween(popMs, easing = silkEase), initialScale = 0.94f) +
-                            slideInHorizontally(tween(popMs, easing = silkEase)) { -it / 6 }
-                    },
-                    popExitTransition = {
-                        fadeOut(tween((popMs * 0.75f).toInt(), easing = appleLaunchEase)) +
-                            scaleOut(tween(popMs, easing = silkEase), targetScale = 0.96f) +
-                            slideOutHorizontally(tween(popMs, easing = silkEase)) { it / 3 }
-                    }
-                ) {
-                    composable<DeloRoute.Splash>(
-                        enterTransition = { fadeIn(tween(180, easing = silkEase)) },
-                        exitTransition = {
-                            fadeOut(tween((navMs * 1.25f).toInt(), easing = silkEase)) +
-                                scaleOut(
-                                    animationSpec = tween((navMs * 1.25f).toInt(), easing = silkEase),
-                                    targetScale = 1.07f
-                                )
-                        }
-                    ) {
-                        SplashScreen(
-                            splashDurationMs = profile.splashDurationMs,
-                            onFinished = {
-                                splashCompleted.value = true
-                                val nextRoute = if (StoragePermissionHelper.hasFileManagerPermission(context)) {
-                                    DeloRoute.Home
+                val smoothNavMs = (navMs * 1.15f).toInt().coerceIn(220, 460)
+                val popMs = (smoothNavMs * 0.92f).toInt()
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Main UI pre-warmed beneath the intro overlay for zero-hitch seamless opening
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (!splashCompleted.value) {
+                                    val p = revealProgress.value
+                                    val s = 0.945f + 0.055f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = (1f - p) * 18f * densityPx
+                                    alpha = (0.18f + 0.82f * p).coerceIn(0f, 1f)
                                 } else {
-                                    DeloRoute.PermissionGate
-                                }
-                                navController.navigate(nextRoute) {
-                                    popUpTo(DeloRoute.Splash) { inclusive = true }
-                                }
-                                val docId = pendingIncomingDocId.value
-                                if (docId != null) {
-                                    pendingIncomingDocId.value = null
-                                    navController.navigate(DeloRoute.PdfReader(docId)) {
-                                        launchSingleTop = true
-                                    }
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationY = 0f
+                                    alpha = 1f
                                 }
                             }
-                        )
-                    }
-
-                    composable<DeloRoute.PermissionGate>(
-                        enterTransition = {
-                            fadeIn(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
-                                scaleIn(
-                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
-                                    initialScale = 0.94f
-                                )
-                        }
                     ) {
-                        PermissionGateScreen(
-                            onPermissionGranted = {
-                                homeViewModel.refreshDevicePdfs(force = true)
-                                navController.navigate(DeloRoute.Home) {
-                                    popUpTo(DeloRoute.PermissionGate) { inclusive = true }
-                                }
+                        NavHost(
+                            navController = navController,
+                            startDestination = startDestination,
+                            enterTransition = {
+                                fadeIn(tween((smoothNavMs * 0.85f).toInt(), easing = silkEase)) +
+                                    scaleIn(tween(smoothNavMs, easing = silkEase), initialScale = 0.972f) +
+                                    slideInHorizontally(tween(smoothNavMs, easing = silkEase)) { it / 5 }
                             },
-                            onDeclineExit = {
-                                finishAffinity()
+                            exitTransition = {
+                                fadeOut(tween((smoothNavMs * 0.85f).toInt(), easing = appleLaunchEase), targetAlpha = 0.45f) +
+                                    scaleOut(tween(smoothNavMs, easing = silkEase), targetScale = 0.968f) +
+                                    slideOutHorizontally(tween(smoothNavMs, easing = silkEase)) { -it / 8 }
+                            },
+                            popEnterTransition = {
+                                fadeIn(tween((popMs * 0.88f).toInt(), easing = silkEase), initialAlpha = 0.45f) +
+                                    scaleIn(tween(popMs, easing = silkEase), initialScale = 0.968f) +
+                                    slideInHorizontally(tween(popMs, easing = silkEase)) { -it / 8 }
+                            },
+                            popExitTransition = {
+                                fadeOut(tween((popMs * 0.82f).toInt(), easing = appleLaunchEase)) +
+                                    scaleOut(tween(popMs, easing = silkEase), targetScale = 0.972f) +
+                                    slideOutHorizontally(tween(popMs, easing = silkEase)) { it / 5 }
                             }
-                        )
-                    }
-
-                    composable<DeloRoute.Home>(
-                        enterTransition = {
-                            fadeIn(tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase)) +
-                                scaleIn(
-                                    animationSpec = tween((navMs * 1.45f).toInt(), easing = DeloMotion.SilkEase),
-                                    initialScale = 0.94f
+                        ) {
+                            composable<DeloRoute.PermissionGate>(
+                                enterTransition = {
+                                    fadeIn(tween((smoothNavMs * 1.25f).toInt(), easing = silkEase)) +
+                                        scaleIn(
+                                            animationSpec = tween((smoothNavMs * 1.25f).toInt(), easing = silkEase),
+                                            initialScale = 0.97f
+                                        )
+                                }
+                            ) {
+                                PermissionGateScreen(
+                                    onPermissionGranted = {
+                                        homeViewModel.refreshDevicePdfs(force = true)
+                                        navController.navigate(DeloRoute.Home) {
+                                            popUpTo(DeloRoute.PermissionGate) { inclusive = true }
+                                        }
+                                    },
+                                    onDeclineExit = {
+                                        finishAffinity()
+                                    }
                                 )
-                        }
-                    ) {
+                            }
+
+                            composable<DeloRoute.Home>(
+                                enterTransition = {
+                                    fadeIn(tween((smoothNavMs * 1.25f).toInt(), easing = silkEase)) +
+                                        scaleIn(
+                                            animationSpec = tween((smoothNavMs * 1.25f).toInt(), easing = silkEase),
+                                            initialScale = 0.97f
+                                        )
+                                }
+                            ) {
                         HomeScreen(
                             container = appContainer,
                             homeViewModel = homeViewModel,
@@ -295,8 +350,8 @@ class MainActivity : ComponentActivity() {
                                     launchSingleTop = true
                                 }
                             },
-                            onNavigateToSettings = {
-                                navController.navigate(DeloRoute.Settings) {
+                            onNavigateToSettings = { initialTab ->
+                                navController.navigate(DeloRoute.Settings(initialTab = initialTab)) {
                                     launchSingleTop = true
                                 }
                             }
@@ -307,7 +362,7 @@ class MainActivity : ComponentActivity() {
                         ToolsHubScreen(
                             container = appContainer,
                             homeViewModel = homeViewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onNavigateToGallery = {
                                 navController.navigate(DeloRoute.GalleryPicker(appendMode = false)) {
                                     launchSingleTop = true
@@ -348,7 +403,7 @@ class MainActivity : ComponentActivity() {
                         GalleryPickerScreen(
                             appendMode = route.appendMode,
                             workspaceViewModel = workspaceViewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onOpenCamera = {
                                 navController.navigate(
                                     DeloRoute.CameraScanner(
@@ -359,7 +414,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onImported = {
                                 if (route.appendMode) {
-                                    navController.popBackStack()
+                                    safePopBackStack()
                                 } else {
                                     navController.navigate(DeloRoute.Workspace) {
                                         popUpTo(DeloRoute.Home)
@@ -375,10 +430,10 @@ class MainActivity : ComponentActivity() {
                             container = appContainer,
                             appendMode = route.appendMode,
                             workspaceViewModel = workspaceViewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onFinishedScanning = {
                                 if (route.appendMode) {
-                                    navController.popBackStack()
+                                    safePopBackStack()
                                 } else {
                                     navController.navigate(DeloRoute.Workspace) {
                                         popUpTo(DeloRoute.Home)
@@ -393,7 +448,7 @@ class MainActivity : ComponentActivity() {
                         WorkspaceScreen(
                             container = appContainer,
                             workspaceViewModel = workspaceViewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onAddFromGallery = {
                                 navController.navigate(DeloRoute.GalleryPicker(appendMode = true)) {
                                     launchSingleTop = true
@@ -423,7 +478,7 @@ class MainActivity : ComponentActivity() {
                             initialIndex = route.initialIndex,
                             container = appContainer,
                             workspaceViewModel = workspaceViewModel,
-                            onBack = { navController.popBackStack() }
+                            onBack = safePopBackStack
                         )
                     }
 
@@ -453,7 +508,7 @@ class MainActivity : ComponentActivity() {
                         PdfReaderScreen(
                             documentId = route.documentId,
                             container = appContainer,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onOpenAnnotator = { docId ->
                                 navController.navigate(DeloRoute.PdfAnnotator(docId)) {
                                     launchSingleTop = true
@@ -467,7 +522,7 @@ class MainActivity : ComponentActivity() {
                         PdfAnnotatorScreen(
                             documentId = route.documentId,
                             container = appContainer,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onSaved = { savedId ->
                                 navController.navigate(DeloRoute.PdfReader(savedId)) {
                                     popUpTo(DeloRoute.Home)
@@ -483,7 +538,7 @@ class MainActivity : ComponentActivity() {
                             initialToolIndex = route.initialToolIndex,
                             preselectedDocId = route.preselectedDocId,
                             container = appContainer,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBackStack,
                             onOpenReader = { docId ->
                                 navController.navigate(DeloRoute.PdfReader(docId)) {
                                     popUpTo(DeloRoute.Home)
@@ -493,11 +548,41 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    composable<DeloRoute.Settings> {
+                    composable<DeloRoute.Settings> { entry ->
+                        val route = entry.toRoute<DeloRoute.Settings>()
                         SettingsScreen(
                             container = appContainer,
-                            onBack = { navController.popBackStack() }
+                            initialTab = route.initialTab,
+                            onBack = safePopBackStack
                         )
+                    }
+                }
+                    }
+
+                    // Seamless cinema intro overlay zooming & dissolving gently off the pre-warmed UI
+                    if (!splashCompleted.value) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val p = revealProgress.value
+                                    val s = 1f + 0.065f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = (1f - p).coerceIn(0f, 1f)
+                                }
+                        ) {
+                            SplashScreen(
+                                splashDurationMs = profile.splashDurationMs,
+                                onRevealStart = {
+                                    splashRevealStarted.value = true
+                                },
+                                onFinished = {
+                                    splashAudioFinished.value = true
+                                    splashRevealStarted.value = true
+                                }
+                            )
+                        }
                     }
                 }
             }

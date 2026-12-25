@@ -255,7 +255,7 @@ class SharedWorkspaceViewModel(
     fun sortImages(sortOption: SortOption) {
         _images.update { list ->
             val comparator = when (sortOption.field) {
-                SortField.NAME -> compareBy<WorkspaceImage> { it.displayName.lowercase() }
+                SortField.NAME -> compareBy<WorkspaceImage> { it.displayName.lowercase(java.util.Locale.ROOT) }
                 SortField.MODIFIED_DATE, SortField.CREATED_DATE -> compareBy { it.dateAddedMs }
                 SortField.FILE_SIZE -> compareBy { it.sizeBytes }
             }
@@ -436,7 +436,13 @@ class SharedWorkspaceViewModel(
         var size = 0L
         val resolver = getApplication<Application>().contentResolver
         runCatching {
-            resolver.query(uri, null, null, null, null)?.use { c ->
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { c ->
                 if (c.moveToFirst()) {
                     val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)

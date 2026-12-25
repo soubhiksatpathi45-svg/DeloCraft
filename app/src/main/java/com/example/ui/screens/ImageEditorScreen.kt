@@ -471,20 +471,25 @@ fun ImageEditorScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = pageImg.displayName,
-                                    colorFilter = pageColorFilter,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            rotationZ = pageImg.editConfig.rotationDegrees.toFloat() +
-                                                pageImg.editConfig.straightenDegrees
-                                            scaleX = if (pageImg.editConfig.flipHorizontal) -1f else 1f
-                                            scaleY = if (pageImg.editConfig.flipVertical) -1f else 1f
-                                        },
-                                    contentScale = if (fitZoomed && mode == EditorMode.FILTER) ContentScale.Crop else ContentScale.Fit
-                                )
+                                val editorImage = remember(bmp) {
+                                    bmp.takeIf { !it.isRecycled }?.asImageBitmap()
+                                }
+                                if (editorImage != null) {
+                                    Image(
+                                        bitmap = editorImage,
+                                        contentDescription = pageImg.displayName,
+                                        colorFilter = pageColorFilter,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                rotationZ = pageImg.editConfig.rotationDegrees.toFloat() +
+                                                    pageImg.editConfig.straightenDegrees
+                                                scaleX = if (pageImg.editConfig.flipHorizontal) -1f else 1f
+                                                scaleY = if (pageImg.editConfig.flipVertical) -1f else 1f
+                                            },
+                                        contentScale = if (fitZoomed && mode == EditorMode.FILTER) ContentScale.Crop else ContentScale.Fit
+                                    )
+                                }
 
                                 if (mode == EditorMode.CROP && isCurrentPage) {
                                     SixDotPageCropOverlay(
@@ -658,9 +663,12 @@ fun ImageEditorScreen(
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     val thumb = stripBaseThumb
-                                                    if (thumb != null && !thumb.isRecycled) {
+                                                    val thumbImage = remember(thumb) {
+                                                        thumb?.takeIf { !it.isRecycled }?.asImageBitmap()
+                                                    }
+                                                    if (thumbImage != null) {
                                                         Image(
-                                                            bitmap = thumb.asImageBitmap(),
+                                                            bitmap = thumbImage,
                                                             contentDescription = filter.label,
                                                             colorFilter = filterMatrix,
                                                             contentScale = ContentScale.Crop,

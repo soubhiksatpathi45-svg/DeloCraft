@@ -106,11 +106,15 @@ class PdfEditorEngine(
                 }
                 pageCount = pd.numberOfPages
 
+                val strokesByPage = strokes.groupBy { it.pageIndex }
+                val textsByPage = textAnnotations.groupBy { it.pageIndex }
+                val sigsByPage = signatures.groupBy { it.pageIndex }
+
                 for (pageIndex in 0 until pageCount) {
                     val page = pd.getPage(pageIndex)
-                    val pageStrokes = strokes.filter { it.pageIndex == pageIndex }
-                    val pageTexts = textAnnotations.filter { it.pageIndex == pageIndex }
-                    val pageSigs = signatures.filter { it.pageIndex == pageIndex }
+                    val pageStrokes = strokesByPage[pageIndex].orEmpty()
+                    val pageTexts = textsByPage[pageIndex].orEmpty()
+                    val pageSigs = sigsByPage[pageIndex].orEmpty()
                     if (pageStrokes.isEmpty() && pageTexts.isEmpty() && pageSigs.isEmpty()) continue
 
                     val cropBox = page.cropBox ?: page.mediaBox
@@ -222,8 +226,6 @@ class PdfEditorEngine(
                             } finally {
                                 if (!bmp.isRecycled) bmp.recycle()
                             }
-                            val sigW = sig.widthNorm * visualW
-                            val sigH = sig.heightNorm * visualH
                             val topLeft = mapNormToPdf(sig.xNorm, sig.yNorm, cropBox, rotation)
                             val botRight = mapNormToPdf(
                                 sig.xNorm + sig.widthNorm,
@@ -808,12 +810,12 @@ class PdfEditorEngine(
                                 val w = (page.width * scale).roundToInt().coerceAtLeast(64)
                                 val h = (page.height * scale).roundToInt().coerceAtLeast(64)
                                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(android.graphics.Color.WHITE)
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                 try {
+                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                     saveImageToGallery(bmp, "${baseName}_page_${idx + 1}", asPng)
                                 } finally {
-                                    bmp.recycle()
+                                    if (!bmp.isRecycled) bmp.recycle()
                                 }
                                 exportedCount++
                             }

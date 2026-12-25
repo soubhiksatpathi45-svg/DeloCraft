@@ -17,8 +17,8 @@ android {
     applicationId = "com.delocraft.pdfmaker"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "3.2.2"
+    versionCode = 5
+    versionName = "3.2.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

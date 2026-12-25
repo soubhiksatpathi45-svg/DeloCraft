@@ -71,6 +71,7 @@ class AppContainer(private val application: Application) {
     }
 
     fun applyPerformanceMode(mode: PerformanceMode) {
+        if (performanceProfile.mode == mode) return
         val updated = DevicePerformanceProfile.detect(application, mode)
         performanceProfile = updated
         pdfRenderCache.updateProfile(updated)

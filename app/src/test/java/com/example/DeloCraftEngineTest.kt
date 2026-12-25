@@ -860,10 +860,10 @@ class DeloCraftEngineTest {
     }
 
     @Test
-    fun `version name is 3_2_2 and parsePageRanges handles out-of-bounds safely`() = runTest {
-        assertEquals("3.2.2", BuildConfig.VERSION_NAME)
+    fun `version name is 3_2_3 and parsePageRanges handles out-of-bounds safely`() = runTest {
+        assertEquals("3.2.3", BuildConfig.VERSION_NAME)
         assertEquals(
-            "DeloCraft v3.2.2",
+            "DeloCraft v3.2.3",
             context.getString(com.example.R.string.app_version_label, BuildConfig.VERSION_NAME)
         )
 

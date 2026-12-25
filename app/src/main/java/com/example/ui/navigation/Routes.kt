@@ -51,5 +51,5 @@ sealed interface DeloRoute {
     ) : DeloRoute
 
     @Serializable
-    data object Settings : DeloRoute
+    data class Settings(val initialTab: Int = 0) : DeloRoute
 }

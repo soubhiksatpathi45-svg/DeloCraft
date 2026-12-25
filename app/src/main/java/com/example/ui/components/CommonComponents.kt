@@ -349,21 +349,21 @@ internal fun PdfRowContainer(
 ) {
     val isDark = LocalDeloDarkTheme.current
     val fill = when {
-        selected && isDark -> Color(0xFF212B42)
-        selected -> Color(0xFFECF2FF)
-        isDark -> Color(0xFF191F2E)
+        selected && isDark -> Color(0xFF12234A)
+        selected -> Color(0xFFE5EAF6)
+        isDark -> Color(0xFF0A1326)
         else -> Color.White
     }
     val borderColor = when {
-        selected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
-        isDark -> Color.White.copy(alpha = 0.12f)
-        else -> Color(0xFFD7E0ED)
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+        isDark -> Color(0xFF223458)
+        else -> Color(0xFFCBD2DF)
     }
     Box(
         modifier = modifier
             .clip(shape)
             .background(fill, shape)
-            .border(width = if (selected) 1.5.dp else 1.dp, color = borderColor, shape = shape)
+            .border(width = if (selected) 1.25.dp else 0.75.dp, color = borderColor, shape = shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

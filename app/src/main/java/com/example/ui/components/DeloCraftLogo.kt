@@ -21,8 +21,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.example.ui.theme.DeloCrimson
-import com.example.ui.theme.DeloSapphire
-import com.example.ui.theme.DeloSapphireLight
 
 /**
  * Pre-allocated paths, brushes, and strokes for [DeloCraftBlueprintLogo] so 120fps
@@ -31,7 +29,22 @@ import com.example.ui.theme.DeloSapphireLight
 private class LogoRenderCache {
     val squirclePath = buildSquirclePath(8f, 8f, 104f, 104f, 26f)
     val innerSquirclePath = buildSquirclePath(12.5f, 12.5f, 95f, 95f, 23f)
-    val sheenPath = Path()
+    val sheenPath = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(34f, 0f)
+        lineTo(-18f, 120f)
+        lineTo(-52f, 120f)
+        close()
+    }
+    val sheenBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.Transparent,
+            Color.White.copy(alpha = 0.24f),
+            Color.Transparent
+        ),
+        start = Offset(-24f, 0f),
+        end = Offset(22f, 40f)
+    )
 
     val sheetShadowPath = Path().apply {
         moveTo(45f, 25.5f)
@@ -114,44 +127,44 @@ private class LogoRenderCache {
         lineTo(100.8f, 32.3f)
     }
 
-    // Cached gradients
+    // Cached gradients harmonized with obsidian black, deep navy, ruby crimson & champagne gold
     val bgBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFF142830), Color(0xFF0D1A21), Color(0xFF080D11)),
+        colors = listOf(Color(0xFF152447), Color(0xFF091224), Color(0xFF03060E)),
         start = Offset(14f, 10f),
         end = Offset(106f, 112f)
     )
     val innerGlowBrush = Brush.radialGradient(
-        colors = listOf(DeloCrimson.copy(alpha = 0.28f), Color.Transparent),
+        colors = listOf(Color(0xFF284EA8).copy(alpha = 0.28f), Color(0xFFB92B3E).copy(alpha = 0.12f), Color.Transparent),
         center = Offset(32f, 24f),
         radius = 84f
     )
     val outerRimBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFF6EE7B7).copy(alpha = 0.88f),
-            DeloCrimson.copy(alpha = 0.56f),
-            DeloSapphireLight.copy(alpha = 0.42f),
-            DeloSapphire.copy(alpha = 0.52f)
+            Color(0xFFD1AE62).copy(alpha = 0.78f),
+            Color.White.copy(alpha = 0.22f),
+            Color(0xFF284EA8).copy(alpha = 0.56f),
+            Color(0xFFB92B3E).copy(alpha = 0.42f)
         ),
         start = Offset(12f, 10f),
         end = Offset(108f, 110f)
     )
     val rearSheetBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFF1C454A), Color(0xFF102429)),
+        colors = listOf(Color(0xFF1C2F59), Color(0xFF0E1A36)),
         start = Offset(26f, 27f),
         end = Offset(80f, 94f)
     )
     val frontSheetBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFF3FAF8), Color(0xFFE0F0EC), Color(0xFFC8E3DC)),
+        colors = listOf(Color(0xFFFFFFFF), Color(0xFFF6F4EF), Color(0xFFE5E8F0)),
         start = Offset(35f, 24f),
         end = Offset(95f, 94f)
     )
     val curlBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFA7F3D0), Color(0xFFF0FDF9)),
+        colors = listOf(Color(0xFFC5CCD9), Color(0xFFFFFFFF)),
         start = Offset(74f, 26f),
         end = Offset(93f, 43f)
     )
     val paperclipBrush = Brush.linearGradient(
-        colors = listOf(DeloCrimson, DeloSapphireLight, Color(0xFFF5F8FF)),
+        colors = listOf(Color(0xFFB89143), Color(0xFFE8D39E), Color.White),
         start = Offset(82f, 42f),
         end = Offset(101f, 24f)
     )
@@ -177,15 +190,33 @@ private class LogoRenderCache {
     val miniSize = Size(9f, 11.2f)
     val miniCorner = CornerRadius(1.5f, 1.5f)
     val barCorner = CornerRadius(2.7f, 2.7f)
-    val shadowColor = Color(0x55050810)
-    val clipShadowColor = Color(0x66060A14)
-    val rearRimColor = DeloSapphireLight.copy(alpha = 0.55f)
-    val sheetRimColor = Color.White.copy(alpha = 0.85f)
-    val curlRimColor = Color(0xFF8FB1FF).copy(alpha = 0.45f)
-    val miniFoldColor = Color(0xFFDCE8FF)
-    val bar1Color = DeloSapphire
-    val bar2Color = DeloSapphireLight
-    val bar3Color = DeloCrimson
+    val apexRimBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFE8D39E),
+            Color(0xFFB92B3E),
+            Color(0xFFD1AE62)
+        ),
+        start = Offset(12f, 10f),
+        end = Offset(108f, 110f)
+    )
+    val apexInnerGlowBrush = Brush.radialGradient(
+        colors = listOf(
+            Color(0xFFD1AE62).copy(alpha = 0.42f),
+            Color(0xFFB92B3E).copy(alpha = 0.22f),
+            Color.Transparent
+        ),
+        center = Offset(60f, 52f),
+        radius = 74f
+    )
+    val shadowColor = Color(0x7302040A)
+    val clipShadowColor = Color(0x7302040A)
+    val rearRimColor = Color(0xFFD1AE62).copy(alpha = 0.30f)
+    val sheetRimColor = Color.White.copy(alpha = 0.90f)
+    val curlRimColor = Color(0xFF8390A6).copy(alpha = 0.46f)
+    val miniFoldColor = Color(0xFFD1AE62)
+    val bar1Color = Color(0xFF1E3F8F)
+    val bar2Color = Color(0xFFB92B3E)
+    val bar3Color = Color(0xFFC9A45C)
 }
 
 /**
@@ -230,6 +261,7 @@ fun DeloCraftBlueprintLogoAnimated(
     linesProgress: () -> Float = { 1f },
     paperclipProgress: () -> Float = { 1f },
     sheenProgress: () -> Float = { -1f },
+    apexGlow: () -> Float = { 0f },
     simplified: Boolean = false
 ) {
     val cache = remember { LogoRenderCache() }
@@ -250,6 +282,7 @@ fun DeloCraftBlueprintLogoAnimated(
             scale(scaleX = u, scaleY = u, pivot = Offset.Zero) {
                 val enc = enclosureProgress().coerceIn(0f, 1f)
                 if (enc <= 0.001f) return@scale
+                val glow = if (simplified) 0f else apexGlow().coerceIn(0f, 1f)
 
                 // 1. Squircle glass enclosure
                 val encScale = 0.80f + 0.20f * enc
@@ -262,12 +295,19 @@ fun DeloCraftBlueprintLogoAnimated(
                             brush = cache.innerGlowBrush,
                             alpha = enc
                         )
+                        if (glow > 0.01f) {
+                            drawPath(
+                                path = cache.squirclePath,
+                                brush = cache.apexInnerGlowBrush,
+                                alpha = glow * enc
+                            )
+                        }
                     }
 
                     drawPath(
                         path = cache.innerSquirclePath,
-                        color = Color.White,
-                        alpha = 0.16f * enc,
+                        color = Color(0xFFD1AE62),
+                        alpha = (0.18f + 0.20f * glow) * enc,
                         style = cache.innerRimStroke
                     )
 
@@ -277,6 +317,14 @@ fun DeloCraftBlueprintLogoAnimated(
                         alpha = enc,
                         style = cache.outerRimStroke
                     )
+                    if (glow > 0.01f) {
+                        drawPath(
+                            path = cache.squirclePath,
+                            brush = cache.apexRimBrush,
+                            alpha = 0.82f * glow * enc,
+                            style = cache.outerRimStroke
+                        )
+                    }
 
                     // 2. Rear tilted document sheet
                     val rear = rearSheetProgress().coerceIn(0f, 1f)
@@ -318,32 +366,18 @@ fun DeloCraftBlueprintLogoAnimated(
                         }
                     }
 
-                    // 4. Specular diagonal sheen sweep (skipped on budget/simplified)
+                    // 4. Specular diagonal sheen sweep (zero heap allocation, skipped on budget/simplified)
                     if (!simplified) {
                         val sp = sheenProgress()
                         if (sp in 0f..1f) {
                             clipPath(cache.squirclePath) {
                                 val sweepX = -52f + sp * 224f
-                                cache.sheenPath.apply {
-                                    reset()
-                                    moveTo(sweepX, 0f)
-                                    lineTo(sweepX + 36f, 0f)
-                                    lineTo(sweepX - 18f, 120f)
-                                    lineTo(sweepX - 54f, 120f)
-                                    close()
-                                }
-                                drawPath(
-                                    path = cache.sheenPath,
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = 0.30f),
-                                            Color.Transparent
-                                        ),
-                                        start = Offset(sweepX - 24f, 0f),
-                                        end = Offset(sweepX + 24f, 40f)
+                                translate(left = sweepX) {
+                                    drawPath(
+                                        path = cache.sheenPath,
+                                        brush = cache.sheenBrush
                                     )
-                                )
+                                }
                             }
                         }
                     }
@@ -355,7 +389,7 @@ fun DeloCraftBlueprintLogoAnimated(
                     val clipDx = (1f - clip) * 16f
                     val clipDy = (1f - clip) * -16f
                     translate(left = clipDx, top = clipDy) {
-                        drawPaperclipCached(cache = cache, alpha = clip)
+                        drawPaperclipCached(cache = cache, alpha = clip, glow = glow)
                     }
                 }
             }
@@ -432,7 +466,7 @@ private fun DrawScope.drawFrontCurledSheetCached(
     }
 }
 
-private fun DrawScope.drawPaperclipCached(cache: LogoRenderCache, alpha: Float) {
+private fun DrawScope.drawPaperclipCached(cache: LogoRenderCache, alpha: Float, glow: Float = 0f) {
     translate(left = 1.0f, top = 1.7f) {
         drawPath(
             path = cache.paperclipPath,
@@ -450,7 +484,7 @@ private fun DrawScope.drawPaperclipCached(cache: LogoRenderCache, alpha: Float) 
     drawPath(
         path = cache.paperclipRimPath,
         color = Color.White,
-        alpha = 0.72f * alpha,
+        alpha = (0.76f + 0.24f * glow).coerceAtMost(1f) * alpha,
         style = cache.clipRimStroke
     )
 }

@@ -271,11 +271,11 @@ fun PdfToolsScreen(
                         AnimatedContent(
                             targetState = activeTool,
                             transitionSpec = {
-                                (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
-                                    scaleIn(initialScale = 0.965f, animationSpec = tween(310, easing = DeloMotion.SilkEase)))
+                                (fadeIn(tween(300, easing = DeloMotion.SilkEase)) +
+                                    scaleIn(initialScale = 0.978f, animationSpec = tween(320, easing = DeloMotion.SilkEase)))
                                     .togetherWith(
-                                        fadeOut(tween(200, easing = DeloMotion.AppleEase)) +
-                                            scaleOut(targetScale = 0.975f, animationSpec = tween(220, easing = DeloMotion.AppleEase))
+                                        fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
+                                            scaleOut(targetScale = 0.982f, animationSpec = tween(240, easing = DeloMotion.AppleEase))
                                     )
                             },
                             label = "pdf_tool_tab_transition"
@@ -567,8 +567,13 @@ private fun ManagePagesToolView(
     val tempAppendedPaths = remember { mutableListOf<String>() }
 
     LaunchedEffect(doc?.id, doc?.pageCount) {
-        tempAppendedPaths.forEach { path -> runCatching { File(path).delete() } }
+        val toDelete = tempAppendedPaths.toList()
         tempAppendedPaths.clear()
+        if (toDelete.isNotEmpty()) {
+            container.appScope.launch {
+                toDelete.forEach { path -> runCatching { File(path).delete() } }
+            }
+        }
         pageSpecs.clear()
         if (doc != null && doc.pageCount > 0) {
             for (i in 0 until doc.pageCount) {
@@ -579,8 +584,13 @@ private fun ManagePagesToolView(
 
     DisposableEffect(Unit) {
         onDispose {
-            tempAppendedPaths.forEach { path -> runCatching { File(path).delete() } }
+            val toDelete = tempAppendedPaths.toList()
             tempAppendedPaths.clear()
+            if (toDelete.isNotEmpty()) {
+                container.appScope.launch {
+                    toDelete.forEach { path -> runCatching { File(path).delete() } }
+                }
+            }
         }
     }
 
@@ -723,7 +733,7 @@ private fun ManagePagesToolView(
                                         val removed = pageSpecs.removeAt(idx)
                                         removed.newImagePath?.let { path ->
                                             tempAppendedPaths.remove(path)
-                                            runCatching { File(path).delete() }
+                                            container.appScope.launch { runCatching { File(path).delete() } }
                                         }
                                     }
                                 },
@@ -1334,8 +1344,8 @@ private fun PagesPerSheetToolView(
 
                 AnimatedVisibility(
                     visible = preset == PagesPerSheetPreset.CUSTOM,
-                    enter = expandVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(180, easing = DeloMotion.AppleEase)) + fadeOut(tween(150))
+                    enter = expandVertically(tween(260, easing = DeloMotion.SilkEase)) + fadeIn(tween(240, easing = DeloMotion.SilkEase)),
+                    exit = shrinkVertically(tween(220, easing = DeloMotion.AppleEase)) + fadeOut(tween(180, easing = DeloMotion.AppleEase))
                 ) {
                     Row(
                         modifier = Modifier

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -98,7 +100,10 @@ import com.example.AppContainer
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ReaderScrollMode
+import com.example.ui.components.DeloDropdownMenu
+import com.example.ui.components.DeloDropdownMenuItem
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -133,6 +138,7 @@ fun PdfReaderScreen(
     var nightMode by remember { mutableStateOf(false) }
     var showChrome by remember { mutableStateOf(true) }
     var showJumpDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     var currentPage by remember { mutableIntStateOf(0) }
     var hasRestoredInitialPage by remember(documentId) { mutableStateOf(false) }
@@ -195,7 +201,12 @@ fun PdfReaderScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            unlockedTempFile?.delete()
+            val temp = unlockedTempFile
+            unlockedTempFile = null
+            if (temp != null) {
+                container.pdfRenderCache.invalidateForDocument(temp.absolutePath)
+                container.appScope.launch { runCatching { temp.delete() } }
+            }
         }
     }
 
@@ -218,8 +229,12 @@ fun PdfReaderScreen(
                 scope.launch {
                     container.pdfEditorEngine.verifyPasswordAndMaterializeUnlocked(targetDoc, entered)
                         .onSuccess { unlocked ->
-                            unlockedTempFile?.delete()
+                            val previous = unlockedTempFile
                             unlockedTempFile = unlocked
+                            if (previous != null) {
+                                container.pdfRenderCache.invalidateForDocument(previous.absolutePath)
+                                container.appScope.launch { runCatching { previous.delete() } }
+                            }
                             val (pages, _) = container.devicePdfScanner.inspectPdf(null, unlocked.absolutePath)
                             if (pages > 0) {
                                 pageCount = pages
@@ -280,8 +295,22 @@ fun PdfReaderScreen(
         hasRestoredInitialPage = true
     }
 
-    // Sync currentPage with active viewer (gated so mode switches/initial load never reset to page 0)
-    val visibleVerticalIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+    // Sync currentPage with center-most visible page in vertical mode so indicator never lags
+    val visibleVerticalIndex by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val items = info.visibleItemsInfo
+            if (items.isEmpty()) {
+                listState.firstVisibleItemIndex
+            } else {
+                val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
+                items.minByOrNull { item ->
+                    val itemCenter = item.offset + item.size / 2
+                    abs(itemCenter - viewportCenter)
+                }?.index ?: listState.firstVisibleItemIndex
+            }
+        }
+    }
     LaunchedEffect(visibleVerticalIndex) {
         if (hasRestoredInitialPage && targetPageForRestore == null &&
             scrollMode == ReaderScrollMode.VERTICAL && pageCount > 0
@@ -300,12 +329,17 @@ fun PdfReaderScreen(
     val isDark = com.example.ui.theme.LocalDeloDarkTheme.current
     val bgColor by animateColorAsState(
         targetValue = when {
-            nightMode -> Color(0xFF0E1013)
+            nightMode -> Color(0xFF000000)
             isDark -> MaterialTheme.colorScheme.background
-            else -> Color(0xFFDDE4EF)
+            else -> MaterialTheme.colorScheme.background
         },
         animationSpec = tween(240, easing = DeloMotion.AppleEase),
         label = "reader_bg_color"
+    )
+    val readingProgress by animateFloatAsState(
+        targetValue = if (pageCount <= 1) 1f else (currentPage.toFloat() / (pageCount - 1).toFloat()).coerceIn(0f, 1f),
+        animationSpec = DeloMotion.snappySpring(),
+        label = "reader_progress_hairline"
     )
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -320,11 +354,12 @@ fun PdfReaderScreen(
         contentWindowInsets = WindowInsets(0),
         containerColor = bgColor
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val adaptive = rememberDeloAdaptiveLayout(maxWidth, maxHeight)
             val path = activeRenderPath
             if (path == null || pageCount == 0) {
                 Box(
@@ -428,6 +463,24 @@ fun PdfReaderScreen(
                                 modifier = Modifier
                                     .widthIn(max = 980.dp)
                                     .fillMaxWidth()
+                                    .graphicsLayer {
+                                        val info = listState.layoutInfo
+                                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == pageIdx }
+                                        if (itemInfo != null && itemInfo.size > 0) {
+                                            val vpHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+                                            val vpCenter = info.viewportStartOffset + vpHeight * 0.5f
+                                            val itemCenter = itemInfo.offset + itemInfo.size * 0.5f
+                                            val norm = ((itemCenter - vpCenter) / (vpHeight * 0.68f)).coerceIn(-1f, 1f)
+                                            val dist = abs(norm)
+                                            val eased = dist * dist
+                                            val s = 1f - eased * 0.036f
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = 1f - eased * 0.16f
+                                            rotationX = -norm * 1.8f
+                                            cameraDistance = 16f * density
+                                        }
+                                    }
                             ) {
                                 PdfRenderedPageCard(
                                     pathOrUri = path,
@@ -453,12 +506,14 @@ fun PdfReaderScreen(
                                 .graphicsLayer {
                                     val offset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
                                         .coerceIn(-1f, 1f)
-                                    val depthScale = 1f - (abs(offset) * 0.055f)
+                                    val dist = abs(offset)
+                                    val depthScale = 1f - (dist * 0.06f)
                                     scaleX = depthScale
                                     scaleY = depthScale
-                                    alpha = 1f - (abs(offset) * 0.25f)
+                                    alpha = 1f - (dist * 0.28f)
+                                    translationX = offset * size.width * 0.06f
                                 }
-                                .padding(12.dp),
+                                .padding(if (adaptive.isWatch) 6.dp else 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -518,85 +573,152 @@ fun PdfReaderScreen(
                 exit = DeloMotion.topBarExit(),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = doc?.displayName ?: "PDF Reader",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            if (pageCount > 0) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        title = {
+                            if (adaptive.isWatch) {
                                 Text(
-                                    text = "Page ${currentPage + 1} of $pageCount",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = if (pageCount > 0) "${currentPage + 1}/$pageCount" else "PDF",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            } else {
+                                Column {
+                                    Text(
+                                        text = doc?.displayName ?: "PDF Reader",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (pageCount > 0) {
+                                        Text(
+                                            text = "Page ${currentPage + 1} of $pageCount",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { nightMode = !nightMode },
+                                modifier = Modifier.testTag("reader_night_mode")
+                            ) {
+                                Icon(
+                                    imageVector = if (nightMode) Icons.Filled.BrightnessHigh else Icons.Filled.Brightness2,
+                                    contentDescription = "Toggle Night Reading Mode"
                                 )
                             }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { nightMode = !nightMode },
-                            modifier = Modifier.testTag("reader_night_mode")
-                        ) {
-                            Icon(
-                                imageVector = if (nightMode) Icons.Filled.BrightnessHigh else Icons.Filled.Brightness2,
-                                contentDescription = "Toggle Night Reading Mode"
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                targetPageForRestore = currentPage
-                                scrollMode = if (scrollMode == ReaderScrollMode.VERTICAL) {
-                                    ReaderScrollMode.HORIZONTAL
-                                } else {
-                                    ReaderScrollMode.VERTICAL
+                            if (!adaptive.isWatch) {
+                                IconButton(
+                                    onClick = {
+                                        targetPageForRestore = currentPage
+                                        scrollMode = if (scrollMode == ReaderScrollMode.VERTICAL) {
+                                            ReaderScrollMode.HORIZONTAL
+                                        } else {
+                                            ReaderScrollMode.VERTICAL
+                                        }
+                                        scope.launch {
+                                            launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                            launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("reader_scroll_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (scrollMode == ReaderScrollMode.VERTICAL) Icons.Filled.SwapHoriz else Icons.Filled.SwapVert,
+                                        contentDescription = "Toggle reading direction"
+                                    )
                                 }
-                                scope.launch {
-                                    launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
-                                    launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                doc?.let { currentDoc ->
+                                    if (adaptive.formFactor == com.example.ui.components.DeloFormFactor.COMPACT) {
+                                        Box {
+                                            IconButton(
+                                                onClick = { showOverflowMenu = true },
+                                                modifier = Modifier.testTag("reader_more_actions")
+                                            ) {
+                                                Icon(Icons.Filled.MoreVert, contentDescription = "More PDF actions")
+                                            }
+                                            DeloDropdownMenu(
+                                                expanded = showOverflowMenu,
+                                                onDismissRequest = { showOverflowMenu = false }
+                                            ) {
+                                                DeloDropdownMenuItem(
+                                                    text = "Edit / Annotate",
+                                                    leadingIcon = Icons.Filled.Edit,
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        onOpenAnnotator(currentDoc.id)
+                                                    }
+                                                )
+                                                DeloDropdownMenuItem(
+                                                    text = "Share PDF",
+                                                    leadingIcon = Icons.Filled.Share,
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        container.shareAndPrintHelper.sharePdf(currentDoc)
+                                                    }
+                                                )
+                                                DeloDropdownMenuItem(
+                                                    text = "Print PDF",
+                                                    leadingIcon = Icons.Filled.Print,
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        container.shareAndPrintHelper.printPdf(context, currentDoc)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = { onOpenAnnotator(currentDoc.id) },
+                                            modifier = Modifier.testTag("reader_annotate_button")
+                                        ) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Edit / Annotate")
+                                        }
+                                        IconButton(onClick = { container.shareAndPrintHelper.sharePdf(currentDoc) }) {
+                                            Icon(Icons.Filled.Share, contentDescription = "Share PDF")
+                                        }
+                                        IconButton(onClick = { container.shareAndPrintHelper.printPdf(context, currentDoc) }) {
+                                            Icon(Icons.Filled.Print, contentDescription = "Print PDF")
+                                        }
+                                    }
                                 }
-                            },
-                            modifier = Modifier.testTag("reader_scroll_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (scrollMode == ReaderScrollMode.VERTICAL) Icons.Filled.SwapHoriz else Icons.Filled.SwapVert,
-                                contentDescription = "Toggle reading direction"
-                            )
-                        }
-                        doc?.let { currentDoc ->
-                            IconButton(
-                                onClick = { onOpenAnnotator(currentDoc.id) },
-                                modifier = Modifier.testTag("reader_annotate_button")
-                            ) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit / Annotate")
                             }
-                            IconButton(onClick = { container.shareAndPrintHelper.sharePdf(currentDoc) }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share PDF")
-                            }
-                            IconButton(onClick = { container.shareAndPrintHelper.printPdf(context, currentDoc) }) {
-                                Icon(Icons.Filled.Print, contentDescription = "Print PDF")
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
-                )
+                    if (pageCount > 1) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(readingProgress.coerceIn(0f, 1f))
+                                    .height(2.dp)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+                }
             }
 
             AnimatedVisibility(
-                visible = showChrome && pageCount > 1,
+                visible = showChrome && pageCount > 1 && !adaptive.isWatch,
                 enter = DeloMotion.bottomBarEnter(),
                 exit = DeloMotion.bottomBarExit(),
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -735,9 +857,12 @@ private fun PdfRenderedPageCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         val bmp = bitmap
-        if (bmp != null && !bmp.isRecycled) {
+        val pageImage = remember(bmp) {
+            bmp?.takeIf { !it.isRecycled }?.asImageBitmap()
+        }
+        if (bmp != null && pageImage != null && !bmp.isRecycled) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = pageImage,
                 contentDescription = "Page ${pageIndex + 1}",
                 modifier = Modifier
                     .fillMaxWidth()
@@ -748,7 +873,7 @@ private fun PdfRenderedPageCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp),
+                    .aspectRatio(0.75f),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(28.dp))
