@@ -426,7 +426,14 @@ class StorageHelper(private val context: Context) {
 
     fun clearTempCache(): Long {
         val freed = calculateTempCacheSizeBytes()
-        tempDir.listFiles()?.forEach { it.deleteRecursively() }
+        tempDir.walkBottomUp().forEach { entry ->
+            if (entry == tempDir) return@forEach
+            if (entry.isFile && com.example.engine.SecurityCryptoEngine.isSensitiveTempPath(entry.absolutePath)) {
+                com.example.engine.SecurityCryptoEngine.secureDelete(entry)
+            } else if (entry.exists()) {
+                entry.deleteRecursively()
+            }
+        }
         return freed
     }
 
@@ -436,9 +443,28 @@ class StorageHelper(private val context: Context) {
         tempDir.listFiles()?.forEach { file ->
             if (file.lastModified() < cutoff) {
                 val len = if (file.isFile) file.length() else file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                if (file.deleteRecursively()) {
+                if (file.isFile && com.example.engine.SecurityCryptoEngine.isSensitiveTempPath(file.absolutePath)) {
+                    com.example.engine.SecurityCryptoEngine.secureDelete(file)
+                    if (!file.exists()) freed += len
+                } else if (file.deleteRecursively()) {
                     freed += len
                 }
+            }
+        }
+        return freed
+    }
+
+    /**
+     * Immediately zero-wipes and removes any leftover decrypted temporary PDFs (`unlocked_*.pdf`)
+     * that may remain in cache if the app process was killed while viewing a locked file.
+     */
+    fun pruneUnlockedTempFiles(): Long {
+        var freed = 0L
+        tempDir.listFiles()?.forEach { file ->
+            if (file.isFile && com.example.engine.SecurityCryptoEngine.isSensitiveTempPath(file.absolutePath)) {
+                val len = file.length()
+                com.example.engine.SecurityCryptoEngine.secureDelete(file)
+                if (!file.exists()) freed += len
             }
         }
         return freed

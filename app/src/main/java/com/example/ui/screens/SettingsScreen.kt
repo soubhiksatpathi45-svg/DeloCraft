@@ -52,10 +52,11 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.example.ui.components.DeloOrbitalSpinner
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,6 +98,7 @@ import com.example.domain.model.AppPreferences
 import com.example.domain.model.CompressionTier
 import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageSizePreset
+import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ReaderScrollMode
 import com.example.domain.model.ThemeMode
 import com.example.engine.AppReleaseInfo
@@ -104,11 +106,14 @@ import com.example.engine.AppUpdateChecker
 import com.example.engine.SocialLinkHelper
 import com.example.engine.UpdateCheckResult
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.ColorMotionLabCard
 import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PaperWatermarkSection
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -224,14 +229,14 @@ fun SettingsScreen(
                         onSelectTab = { selectedTab = it }
                     )
 
+                    val motion = LocalDeloMotionProfile.current
                     AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
-                            val forward = targetState > initialState
-                            (fadeIn(tween(260, easing = com.example.ui.theme.DeloMotion.SilkEase)) +
-                                slideInHorizontally(tween(300, easing = com.example.ui.theme.DeloMotion.SilkEase)) { if (forward) it / 10 else -it / 10 }) togetherWith
-                                (fadeOut(tween(190, easing = com.example.ui.theme.DeloMotion.AppleEase)) +
-                                    slideOutHorizontally(tween(240, easing = com.example.ui.theme.DeloMotion.AppleEase)) { if (forward) -it / 12 else it / 12 })
+                            DeloMotion.tabSwitchSpec(
+                                forward = targetState > initialState,
+                                profile = motion
+                            )
                         },
                         label = "settings_tab_content"
                     ) { tabIndex ->
@@ -307,6 +312,29 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    ColorMotionLabCard(
+                        selectedPalette = prefs.colorPalette,
+                        selectedMotion = prefs.motionStyle,
+                        selectedGlassStyle = prefs.glassSurfaceStyle,
+                        selectedCornerStyle = prefs.cornerStyle,
+                        ambientGlowEnabled = prefs.ambientGlowEnabled,
+                        onSelectPalette = { palette ->
+                            scope.launch { container.preferencesRepository.setColorPalette(palette) }
+                        },
+                        onSelectMotion = { style ->
+                            scope.launch { container.preferencesRepository.setMotionStyle(style) }
+                        },
+                        onSelectGlassStyle = { glass ->
+                            scope.launch { container.preferencesRepository.setGlassSurfaceStyle(glass) }
+                        },
+                        onSelectCornerStyle = { corner ->
+                            scope.launch { container.preferencesRepository.setCornerStyle(corner) }
+                        },
+                        onToggleAmbientGlow = { enabled ->
+                            scope.launch { container.preferencesRepository.setAmbientGlowEnabled(enabled) }
+                        }
+                    )
 
                     HorizontalDivider()
 
@@ -431,6 +459,77 @@ fun SettingsScreen(
 
                     HorizontalDivider()
 
+                    // Smoothness & Performance
+                    val activeProfile = remember(prefs.performanceMode) {
+                        com.example.engine.DevicePerformanceProfile.detect(context, prefs.performanceMode)
+                    }
+                    LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Smoothness & Performance",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Active profile: ${activeProfile.tierLabel} · Render cache up to ${StorageHelper.formatFileSize(container.pdfRenderCache.cacheMaxBytes())}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PerformanceMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = prefs.performanceMode == mode,
+                                        onClick = {
+                                            container.applyPerformanceMode(mode)
+                                            scope.launch { container.preferencesRepository.setPerformanceMode(mode) }
+                                        },
+                                        label = { Text(mode.label) },
+                                        modifier = Modifier.testTag("settings_perf_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = prefs.performanceMode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (activeProfile.isBudgetTier) {
+                                    "Compact RGB_565 page buffers and lighter glass keep scrolling fluid on low-memory devices."
+                                } else {
+                                    "Full-color ARGB_8888 reader pages, ${activeProfile.maxParallelWorkers} parallel workers, and layered glass effects enabled."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     // Storage & Cache Cleanup
                     Text(
                         text = "Storage & Cache",
@@ -535,18 +634,13 @@ fun SettingsScreen(
                                 AnimatedContent(
                                     targetState = Triple(isCheckingUpdate, isAppUpToDate, updateStatusText),
                                     contentKey = { it.first to it.second },
-                                    transitionSpec = {
-                                        (fadeIn(tween(240, easing = com.example.ui.theme.DeloMotion.SilkEase)) +
-                                            scaleIn(com.example.ui.theme.DeloMotion.liquidSpring(), initialScale = 0.78f)) togetherWith
-                                            (fadeOut(tween(160, easing = com.example.ui.theme.DeloMotion.AppleEase)) +
-                                                scaleOut(tween(160, easing = com.example.ui.theme.DeloMotion.AppleEase), targetScale = 0.85f))
-                                    },
+                                    transitionSpec = { DeloMotion.iconCrossfadeSpec() },
                                     label = "settings_update_icon_morph"
                                 ) { (checking, upToDate, _) ->
                                     if (checking) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(22.dp),
-                                            strokeWidth = 2.4.dp,
+                                        DeloOrbitalSpinner(
+                                            size = 22.dp,
+                                            strokeWidth = 2.3.dp,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     } else {
@@ -614,8 +708,8 @@ fun SettingsScreen(
                                     .testTag("settings_check_updates_button")
                             ) {
                                 if (isCheckingUpdate) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
+                                    DeloOrbitalSpinner(
+                                        size = 18.dp,
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )

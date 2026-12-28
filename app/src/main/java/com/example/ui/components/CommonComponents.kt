@@ -57,7 +57,11 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -74,9 +78,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.StorageHelper
+import com.example.domain.model.GlassSurfaceStyle
 import com.example.domain.model.PdfDocument
 import com.example.engine.PdfRenderCache
+import com.example.ui.theme.LocalDeloCardCornerDp
 import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloGlassStyle
+import com.example.ui.theme.LocalDeloPalette
 import java.text.DateFormat
 import java.util.Date
 
@@ -185,19 +193,20 @@ fun PdfThumbnailBox(
     }
 
     val isDark = LocalDeloDarkTheme.current
-    val thumbBorderColor = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant
+    val thumbBorderColor = if (isDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
 
     Box(
         modifier = modifier
             .clip(ThumbShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, thumbBorderColor, ThumbShape),
+            .border(0.5.dp, thumbBorderColor, ThumbShape),
         contentAlignment = Alignment.Center
     ) {
         if (imageBitmap != null) {
             Image(
                 bitmap = imageBitmap,
                 contentDescription = "Preview of ${doc.displayName}",
+                filterQuality = FilterQuality.High,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
@@ -225,7 +234,7 @@ fun PdfThumbnailBox(
                     else -> "PDF"
                 },
                 tint = when {
-                    doc.isPasswordProtected -> LockedBadgeRed
+                    doc.isPasswordProtected -> if (isDark) LockedBadgeFgDark else LockedBadgeRed
                     doc.isCorrupted -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.primary
                 },
@@ -255,6 +264,7 @@ fun PdfThumbnailBox(
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
                     .background(PdfCornerTagBg, PdfCornerTagShape)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.20f), PdfCornerTagShape)
                     .padding(horizontal = 5.dp, vertical = 1.dp)
             ) {
                 Text(
@@ -344,26 +354,51 @@ internal fun PdfRowContainer(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = DefaultRowShape,
+    shape: RoundedCornerShape = RoundedCornerShape(LocalDeloCardCornerDp.current),
     content: @Composable () -> Unit
 ) {
     val isDark = LocalDeloDarkTheme.current
+    val palette = LocalDeloPalette.current
+    val glassStyle = LocalDeloGlassStyle.current
+    val isCrystal = glassStyle == GlassSurfaceStyle.CRYSTAL
+    val isMatte = glassStyle == GlassSurfaceStyle.MATTE
     val fill = when {
-        selected && isDark -> Color(0xFF12234A)
-        selected -> Color(0xFFE5EAF6)
-        isDark -> Color(0xFF0A1326)
-        else -> Color.White
+        selected && isDark -> palette.darkCardSelected
+        selected -> palette.lightCardSelected
+        isDark -> palette.darkCardFill.copy(alpha = if (isMatte) 1f else if (isCrystal) 0.86f else 0.94f)
+        else -> palette.lightCardFill
     }
     val borderColor = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-        isDark -> Color(0xFF223458)
-        else -> Color(0xFFCBD2DF)
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
+        isCrystal -> MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.36f else 0.32f)
+        isDark -> palette.darkCardBorder
+        else -> palette.lightCardBorder
+    }
+    val glintTint = if (isDark) {
+        Color.White.copy(alpha = if (isCrystal) 0.18f else 0.10f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = if (isCrystal) 0.14f else 0.08f)
     }
     Box(
         modifier = modifier
             .clip(shape)
             .background(fill, shape)
-            .border(width = if (selected) 1.25.dp else 0.75.dp, color = borderColor, shape = shape)
+            .then(
+                if (isMatte) Modifier else Modifier.drawWithCache {
+                    val glintBrush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, glintTint, Color.Transparent)
+                    )
+                    onDrawBehind {
+                        drawLine(
+                            brush = glintBrush,
+                            start = Offset(size.width * 0.08f, 0.5f),
+                            end = Offset(size.width * 0.92f, 0.5f),
+                            strokeWidth = if (isCrystal) 1.4f else 1f
+                        )
+                    }
+                }
+            )
+            .border(width = if (selected) 1.dp else if (isCrystal) 0.75.dp else 0.5.dp, color = borderColor, shape = shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

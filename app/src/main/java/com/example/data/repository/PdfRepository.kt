@@ -352,7 +352,7 @@ class PdfRepository(
     }
 
     suspend fun deleteSignature(signature: SavedSignature) = withContext(Dispatchers.IO) {
-        runCatching { File(signature.filePath).delete() }
+        com.example.engine.SecurityCryptoEngine.secureDelete(File(signature.filePath))
         signatureDao.deleteById(signature.id)
     }
 

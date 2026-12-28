@@ -10,11 +10,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +56,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -69,6 +73,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
@@ -93,13 +98,15 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import com.example.ui.components.DeloShimmerBar
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -113,6 +120,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -177,15 +185,18 @@ import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloMotionProfile
+import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.theme.LocalReducedGlassEffects
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 
 private val AppleRowPlacementSpring = spring<IntOffset>(
-    dampingRatio = 0.62f,
-    stiffness = 300f
+    dampingRatio = 0.90f,
+    stiffness = 380f
 )
-private val AppleRowFadeInSpec = tween<Float>(durationMillis = 280, easing = DeloMotion.SilkEase)
-private val AppleRowFadeOutSpec = tween<Float>(durationMillis = 200, easing = DeloMotion.AppleEase)
+private val AppleRowFadeInSpec = tween<Float>(durationMillis = 220, easing = DeloMotion.IosEase)
+private val AppleRowFadeOutSpec = tween<Float>(durationMillis = 140, easing = DeloMotion.AppleEase)
 private val GridCardShape = RoundedCornerShape(16.dp)
 
 @Composable
@@ -251,20 +262,20 @@ private fun Modifier.appleScrollEdgeEffect(
             bottomOverlap < bottomBand -> {
                 val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
                 val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.945f + (1f - 0.945f) * eased
+                val s = 0.985f + (1f - 0.985f) * eased
                 scaleX = s
                 scaleY = s
-                alpha = 0.68f + (1f - 0.68f) * eased
-                translationY = (1f - eased) * 20f * density
+                alpha = 0.88f + (1f - 0.88f) * eased
+                translationY = (1f - eased) * 6f * density
             }
             topOverlap < topBand -> {
                 val raw = (topOverlap / topBand).coerceIn(0f, 1f)
                 val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.96f + (1f - 0.96f) * eased
+                val s = 0.988f + (1f - 0.988f) * eased
                 scaleX = s
                 scaleY = s
-                alpha = 0.72f + (1f - 0.72f) * eased
-                translationY = -(1f - eased) * 8f * density
+                alpha = 0.90f + (1f - 0.90f) * eased
+                translationY = -(1f - eased) * 3f * density
             }
             else -> {
                 scaleX = 1f
@@ -315,20 +326,20 @@ private fun Modifier.appleScrollEdgeEffect(
             bottomOverlap < bottomBand -> {
                 val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
                 val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.945f + (1f - 0.945f) * eased
+                val s = 0.985f + (1f - 0.985f) * eased
                 scaleX = s
                 scaleY = s
-                alpha = 0.68f + (1f - 0.68f) * eased
-                translationY = (1f - eased) * 20f * density
+                alpha = 0.88f + (1f - 0.88f) * eased
+                translationY = (1f - eased) * 6f * density
             }
             topOverlap < topBand -> {
                 val raw = (topOverlap / topBand).coerceIn(0f, 1f)
                 val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.96f + (1f - 0.96f) * eased
+                val s = 0.988f + (1f - 0.988f) * eased
                 scaleX = s
                 scaleY = s
-                alpha = 0.72f + (1f - 0.72f) * eased
-                translationY = -(1f - eased) * 8f * density
+                alpha = 0.90f + (1f - 0.90f) * eased
+                translationY = -(1f - eased) * 3f * density
             }
             else -> {
                 scaleX = 1f
@@ -370,9 +381,12 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val prefs by homeViewModel.preferences.collectAsStateWithLifecycle()
+    val motion = LocalDeloMotionProfile.current
     val snapshot by homeViewModel.listSnapshot.collectAsStateWithLifecycle()
     val rows = snapshot.rows
     val docs = snapshot.docs
+    val homeRows = snapshot.allRows
+    val homeDocs = snapshot.allDocs
     val hasDraft by workspaceViewModel.hasSavedDraft.collectAsStateWithLifecycle()
 
     // Hoist scroll states above AnimatedContent and empty checks so positions survive tab switches & empty searches
@@ -521,9 +535,6 @@ fun HomeScreen(
                         onSelectSection = { section ->
                             showSortMenu = false
                             currentSection = section
-                            if (section == BottomSection.HOME) {
-                                homeViewModel.selectTab(HomeTab.ALL)
-                            }
                         },
                         onCreateClick = { showFabSheet = true },
                         onToolsHubClick = onNavigateToToolsHub,
@@ -554,22 +565,28 @@ fun HomeScreen(
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.96f),
-                                    titleContentColor = Color.White,
-                                    navigationIconContentColor = Color.White,
-                                    actionIconContentColor = Color.White
+                                    titleContentColor = MaterialTheme.colorScheme.onSecondary,
+                                    navigationIconContentColor = MaterialTheme.colorScheme.onSecondary,
+                                    actionIconContentColor = MaterialTheme.colorScheme.onSecondary
                                 )
                             )
                         } else {
                             TopAppBar(
                                 title = {
-                                    Text(
-                                        text = if (currentSection == BottomSection.HOME) "Home" else "Files",
-                                        style = if (adaptive.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    AnimatedContent(
+                                        targetState = currentSection,
+                                        transitionSpec = { DeloMotion.fadeThroughSpec(motion) },
+                                        label = "home_topbar_title"
+                                    ) { section ->
+                                        Text(
+                                            text = if (section == BottomSection.HOME) "Home" else "Files",
+                                            style = if (adaptive.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 },
                         actions = {
                             IconButton(
@@ -578,39 +595,47 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Filled.Search, contentDescription = "Search PDFs")
                             }
-                            if (currentSection == BottomSection.FILES && !adaptive.isWatch) {
-                                Box {
-                                    IconButton(
-                                        onClick = { showSortMenu = true },
-                                        modifier = Modifier.testTag("home_sort_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort PDFs")
+                            AnimatedVisibility(
+                                visible = currentSection == BottomSection.FILES && !adaptive.isWatch,
+                                enter = fadeIn(tween(180, delayMillis = 40, easing = DeloMotion.IosEase)) +
+                                    expandHorizontally(tween(200, easing = DeloMotion.IosEase)),
+                                exit = fadeOut(tween(110, easing = DeloMotion.AppleEase)) +
+                                    shrinkHorizontally(tween(160, easing = DeloMotion.AppleEase))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { showSortMenu = true },
+                                            modifier = Modifier.testTag("home_sort_button")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort PDFs")
+                                        }
+                                        SortDropdownMenu(
+                                            expanded = showSortMenu,
+                                            current = uiState.sortOption,
+                                            onSelect = {
+                                                homeViewModel.setSortOption(it)
+                                                showSortMenu = false
+                                            },
+                                            onDismiss = { showSortMenu = false }
+                                        )
                                     }
-                                    SortDropdownMenu(
-                                        expanded = showSortMenu,
-                                        current = uiState.sortOption,
-                                        onSelect = {
-                                            homeViewModel.setSortOption(it)
-                                            showSortMenu = false
-                                        },
-                                        onDismiss = { showSortMenu = false }
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { homeViewModel.toggleGridView() },
-                                    modifier = Modifier.testTag("home_view_toggle")
-                                ) {
-                                    Icon(
-                                        imageVector = if (uiState.isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
-                                        contentDescription = if (uiState.isGridView) "Switch to list view" else "Switch to grid view"
-                                    )
+                                    IconButton(
+                                        onClick = { homeViewModel.toggleGridView() },
+                                        modifier = Modifier.testTag("home_view_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                                            contentDescription = if (uiState.isGridView) "Switch to list view" else "Switch to grid view"
+                                        )
+                                    }
                                 }
                             }
                             IconButton(
                                 onClick = { onNavigateToSettings(0) },
                                 modifier = Modifier.testTag("home_settings_button")
                             ) {
-                                Icon(Icons.Filled.Tune, contentDescription = "Settings")
+                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
                             }
                         },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -678,9 +703,6 @@ fun HomeScreen(
                             onSelectSection = { section ->
                                 showSortMenu = false
                                 currentSection = section
-                                if (section == BottomSection.HOME) {
-                                    homeViewModel.selectTab(HomeTab.ALL)
-                                }
                             },
                             onCreateClick = { showFabSheet = true },
                             isWatch = adaptive.isWatch
@@ -706,9 +728,9 @@ fun HomeScreen(
                             .fillMaxSize()
                     ) {
                         // Fixed-height slot prevents list jumping when background sync toggles.
-                        Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+                        Box(modifier = Modifier.fillMaxWidth().height(3.dp)) {
                             if (uiState.isSyncing) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxSize())
+                                DeloShimmerBar(height = 3.dp)
                             }
                         }
                         // Subtle Apple-style scroll-linked hairline divider under header chrome.
@@ -740,8 +762,10 @@ fun HomeScreen(
                 // Expandable Search Bar + Recent Search Chips
                 AnimatedVisibility(
                     visible = uiState.isSearchActive,
-                    enter = fadeIn(DeloMotion.smoothTween(200)) + expandVertically(DeloMotion.smoothTween(240)),
-                    exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(200))
+                    enter = fadeIn(DeloMotion.smoothTween((motion.colorTransitionMs * 0.65f).toInt())) +
+                        expandVertically(DeloMotion.smoothTween((motion.colorTransitionMs * 0.78f).toInt())),
+                    exit = fadeOut(DeloMotion.smoothTween((motion.colorTransitionMs * 0.45f).toInt())) +
+                        shrinkVertically(DeloMotion.smoothTween((motion.colorTransitionMs * 0.62f).toInt()))
                 ) {
                     Column(
                         modifier = Modifier
@@ -797,14 +821,10 @@ fun HomeScreen(
                 AnimatedContent(
                     targetState = currentSection,
                     transitionSpec = {
-                        val movingToFiles = targetState == BottomSection.FILES
-                        val dir = if (movingToFiles) 1 else -1
-                        (fadeIn(tween(300, easing = DeloMotion.SilkEase)) +
-                            slideInHorizontally(tween(340, easing = DeloMotion.SilkEase)) { dir * it / 8 } +
-                            scaleIn(tween(340, easing = DeloMotion.SilkEase), initialScale = 0.978f)) togetherWith
-                            (fadeOut(tween(240, easing = DeloMotion.AppleEase)) +
-                                slideOutHorizontally(tween(300, easing = DeloMotion.AppleEase)) { -dir * it / 9 } +
-                                scaleOut(tween(260, easing = DeloMotion.AppleEase), targetScale = 0.982f))
+                        DeloMotion.tabSwitchSpec(
+                            forward = targetState == BottomSection.FILES,
+                            profile = motion
+                        )
                     },
                     label = "home_section_switch"
                 ) { section ->
@@ -859,7 +879,7 @@ fun HomeScreen(
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
                                 HomeAllHeader(
-                                    count = docs.size,
+                                    count = homeDocs.size,
                                     sortMenuExpanded = showSortMenu && currentSection == BottomSection.HOME,
                                     currentSort = uiState.sortOption,
                                     onToggleSelectionMode = onToggleSelectionModeClick,
@@ -868,7 +888,7 @@ fun HomeScreen(
                                     onDismissSortMenu = onDismissSortMenu
                                 )
                             }
-                            if (rows.isEmpty()) {
+                            if (homeRows.isEmpty()) {
                                 item(
                                     key = "empty_state",
                                     contentType = "empty_state",
@@ -876,6 +896,7 @@ fun HomeScreen(
                                 ) {
                                     HomeEmptyStateBox(
                                         uiState = uiState,
+                                        isFilesSection = false,
                                         onNavigateToGallery = onNavigateToGallery,
                                         onOpenSafPicker = onOpenSafPicker,
                                         modifier = Modifier
@@ -885,7 +906,7 @@ fun HomeScreen(
                                 }
                             } else {
                                 items(
-                                    items = rows,
+                                    items = homeRows,
                                     key = { it.doc.id },
                                     contentType = { "pdf_row" }
                                 ) { row ->
@@ -947,7 +968,7 @@ fun HomeScreen(
                             }
                             item(key = "list_header", contentType = "list_header") {
                                 HomeAllHeader(
-                                    count = docs.size,
+                                    count = homeDocs.size,
                                     sortMenuExpanded = showSortMenu && currentSection == BottomSection.HOME,
                                     currentSort = uiState.sortOption,
                                     onToggleSelectionMode = onToggleSelectionModeClick,
@@ -956,10 +977,11 @@ fun HomeScreen(
                                     onDismissSortMenu = onDismissSortMenu
                                 )
                             }
-                            if (rows.isEmpty()) {
+                            if (homeRows.isEmpty()) {
                                 item(key = "empty_state", contentType = "empty_state") {
                                     HomeEmptyStateBox(
                                         uiState = uiState,
+                                        isFilesSection = false,
                                         onNavigateToGallery = onNavigateToGallery,
                                         onOpenSafPicker = onOpenSafPicker,
                                         modifier = Modifier
@@ -969,7 +991,7 @@ fun HomeScreen(
                                 }
                             } else {
                                 items(
-                                    items = rows,
+                                    items = homeRows,
                                     key = { it.doc.id },
                                     contentType = { "pdf_row" }
                                 ) { row ->
@@ -1003,8 +1025,10 @@ fun HomeScreen(
                     Column(modifier = Modifier.fillMaxSize()) {
                         AnimatedVisibility(
                             visible = hasDraft,
-                            enter = fadeIn(DeloMotion.smoothTween(220)) + expandVertically(DeloMotion.smoothTween(260)),
-                            exit = fadeOut(DeloMotion.smoothTween(160)) + shrinkVertically(DeloMotion.smoothTween(220))
+                            enter = fadeIn(DeloMotion.smoothTween((motion.colorTransitionMs * 0.65f).toInt())) +
+                                expandVertically(DeloMotion.smoothTween((motion.colorTransitionMs * 0.78f).toInt())),
+                            exit = fadeOut(DeloMotion.smoothTween((motion.colorTransitionMs * 0.45f).toInt())) +
+                                shrinkVertically(DeloMotion.smoothTween((motion.colorTransitionMs * 0.62f).toInt()))
                         ) {
                             DraftRecoveryBanner(
                                 onDiscard = onDiscardDraft,
@@ -1027,8 +1051,8 @@ fun HomeScreen(
                                     HomeTab.FAVORITES -> Icons.Filled.Bookmark
                                 }
                                 val iconScale by animateFloatAsState(
-                                    targetValue = if (isSelected) 1.12f else 0.95f,
-                                    animationSpec = DeloMotion.liquidSpring(stiffness = 300f),
+                                    targetValue = if (isSelected) 1.05f else 1f,
+                                    animationSpec = motion.snappySpring(),
                                     label = "home_tab_icon_${tab.name}"
                                 )
                                 Tab(
@@ -1097,12 +1121,7 @@ fun HomeScreen(
 
                         AnimatedContent(
                             targetState = (docs.isEmpty() || !uiState.isGridView),
-                            transitionSpec = {
-                                (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
-                                    scaleIn(tween(310, easing = DeloMotion.SilkEase), initialScale = 0.975f)) togetherWith
-                                    (fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
-                                        scaleOut(tween(230, easing = DeloMotion.AppleEase), targetScale = 0.98f))
-                            },
+                            transitionSpec = { DeloMotion.viewToggleSpec(motion) },
                             label = "files_view_mode"
                         ) { useListView ->
                             if (useListView) {
@@ -1180,76 +1199,18 @@ fun HomeScreen(
 
     // Center '+' Floating Action Sheet
     if (showFabSheet) {
-        ModalBottomSheet(onDismissRequest = { showFabSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 20.dp)
-            ) {
-                Text(
-                    text = "New PDF",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                FabSheetOption(
-                    icon = Icons.Filled.PhotoLibrary,
-                    title = "Image to PDF",
-                    subtitle = "Pick photos and put them in order",
-                    tag = "fab_import_gallery",
-                    onClick = {
-                        showFabSheet = false
-                        onNavigateToGallery()
-                    }
-                )
-                FabSheetOption(
-                    icon = Icons.Filled.CameraAlt,
-                    title = "Scan Document",
-                    subtitle = "Snap one page or scan a whole stack",
-                    tag = "fab_scan_camera",
-                    onClick = {
-                        showFabSheet = false
-                        onNavigateToCamera(false)
-                    }
-                )
-                FabSheetOption(
-                    icon = Icons.Filled.Badge,
-                    title = "Scan ID Card",
-                    subtitle = "Put front and back on one page",
-                    tag = "fab_scan_id_card",
-                    onClick = {
-                        showFabSheet = false
-                        onNavigateToCamera(true)
-                    }
-                )
-                FabSheetOption(
-                    icon = Icons.Filled.Description,
-                    title = "Word / PPT to PDF",
-                    subtitle = "Turn .docx or .pptx files into PDFs",
-                    tag = "fab_office_to_pdf",
-                    onClick = {
-                        showFabSheet = false
-                        onNavigateToToolsHub()
-                    }
-                )
-                FabSheetOption(
-                    icon = Icons.Filled.FolderOpen,
-                    title = "Open PDF from Files",
-                    subtitle = "Choose a PDF stored on your phone",
-                    tag = "fab_open_saf_pdf",
-                    onClick = {
-                        showFabSheet = false
-                        safPdfLauncher.launch(arrayOf("application/pdf"))
-                    }
-                )
-            }
-        }
-    }
-
-    // Single-File Overflow Bottom Sheet
-    overflowDoc?.let { doc ->
-        ModalBottomSheet(onDismissRequest = { overflowDoc = null }) {
+        val isDark = LocalDeloDarkTheme.current
+        val palette = LocalDeloPalette.current
+        val scheme = MaterialTheme.colorScheme
+        val fabSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showFabSheet = false },
+            sheetState = fabSheetState,
+            containerColor = palette.cardFill(isDark),
+            contentColor = scheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
+            modifier = Modifier.statusBarsPadding()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1257,60 +1218,159 @@ fun HomeScreen(
                     .padding(bottom = 16.dp)
             ) {
                 Text(
+                    text = "New PDF",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    FabSheetOption(
+                        icon = Icons.Filled.PhotoLibrary,
+                        title = "Image to PDF",
+                        subtitle = "Pick photos and put them in order",
+                        tag = "fab_import_gallery",
+                        onClick = {
+                            showFabSheet = false
+                            onNavigateToGallery()
+                        }
+                    )
+                    FabSheetOption(
+                        icon = Icons.Filled.CameraAlt,
+                        title = "Scan Document",
+                        subtitle = "Snap one page or scan a whole stack",
+                        tag = "fab_scan_camera",
+                        onClick = {
+                            showFabSheet = false
+                            onNavigateToCamera(false)
+                        }
+                    )
+                    FabSheetOption(
+                        icon = Icons.Filled.Badge,
+                        title = "Scan ID Card",
+                        subtitle = "Put front and back on one page",
+                        tag = "fab_scan_id_card",
+                        onClick = {
+                            showFabSheet = false
+                            onNavigateToCamera(true)
+                        }
+                    )
+                    FabSheetOption(
+                        icon = Icons.Filled.Description,
+                        title = "Word / PPT to PDF",
+                        subtitle = "Turn .docx or .pptx files into PDFs",
+                        tag = "fab_office_to_pdf",
+                        onClick = {
+                            showFabSheet = false
+                            onNavigateToToolsHub()
+                        }
+                    )
+                    FabSheetOption(
+                        icon = Icons.Filled.FolderOpen,
+                        title = "Open PDF from Files",
+                        subtitle = "Choose a PDF stored on your phone",
+                        tag = "fab_open_saf_pdf",
+                        onClick = {
+                            showFabSheet = false
+                            safPdfLauncher.launch(arrayOf("application/pdf"))
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Single-File Overflow Bottom Sheet
+    overflowDoc?.let { doc ->
+        val isDark = LocalDeloDarkTheme.current
+        val palette = LocalDeloPalette.current
+        val scheme = MaterialTheme.colorScheme
+        val overflowSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { overflowDoc = null },
+            sheetState = overflowSheetState,
+            containerColor = palette.cardFill(isDark),
+            contentColor = scheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
+            modifier = Modifier.statusBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                Text(
                     text = doc.displayName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
-                HorizontalDivider()
-                OverflowItem(Icons.Filled.Description, "Open PDF") {
-                    overflowDoc = null
-                    onNavigateToReader(doc.id)
-                }
-                OverflowItem(Icons.Filled.Edit, "Annotate / Doodle / Sign") {
-                    overflowDoc = null
-                    onNavigateToAnnotator(doc.id, null)
-                }
-                OverflowItem(
-                    icon = if (doc.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                    label = if (doc.isFavorite) "Remove from Favorites" else "Add to Favorites"
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.7f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp)
                 ) {
-                    overflowDoc = null
-                    homeViewModel.toggleFavorite(doc)
-                }
-                OverflowItem(Icons.Filled.Share, "Share") {
-                    overflowDoc = null
-                    container.shareAndPrintHelper.sharePdf(doc)
-                }
-                OverflowItem(Icons.Filled.DriveFileRenameOutline, "Rename") {
-                    overflowDoc = null
-                    renameTarget = doc
-                }
-                OverflowItem(Icons.Filled.Lock, if (doc.isPasswordProtected) "Unlock Password" else "Add Password") {
-                    overflowDoc = null
-                    onNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, doc.id, doc.isPasswordProtected)
-                }
-                OverflowItem(Icons.Filled.Compress, "Compress PDF") {
-                    overflowDoc = null
-                    onNavigateToTools(PdfToolCategory.COMPRESS.ordinal, doc.id, false)
-                }
-                OverflowItem(Icons.Filled.NoteAdd, "Add / Manage Pages") {
-                    overflowDoc = null
-                    onNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, doc.id, false)
-                }
-                OverflowItem(Icons.Filled.Print, "Print") {
-                    overflowDoc = null
-                    container.shareAndPrintHelper.printPdf(context, doc)
-                }
-                OverflowItem(Icons.Filled.Info, "File Details") {
-                    overflowDoc = null
-                    detailsTarget = doc
-                }
-                OverflowItem(Icons.Filled.Delete, "Delete", isDestructive = true) {
-                    overflowDoc = null
-                    deleteTargets = listOf(doc)
+                    OverflowItem(Icons.Filled.Description, "Open PDF") {
+                        overflowDoc = null
+                        onNavigateToReader(doc.id)
+                    }
+                    OverflowItem(Icons.Filled.Edit, "Annotate / Doodle / Sign") {
+                        overflowDoc = null
+                        onNavigateToAnnotator(doc.id, null)
+                    }
+                    OverflowItem(
+                        icon = if (doc.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        label = if (doc.isFavorite) "Remove from Favorites" else "Add to Favorites"
+                    ) {
+                        overflowDoc = null
+                        homeViewModel.toggleFavorite(doc)
+                    }
+                    OverflowItem(Icons.Filled.Share, "Share") {
+                        overflowDoc = null
+                        container.shareAndPrintHelper.sharePdf(doc)
+                    }
+                    OverflowItem(Icons.Filled.DriveFileRenameOutline, "Rename") {
+                        overflowDoc = null
+                        renameTarget = doc
+                    }
+                    OverflowItem(Icons.Filled.Lock, if (doc.isPasswordProtected) "Unlock Password" else "Add Password") {
+                        overflowDoc = null
+                        onNavigateToTools(PdfToolCategory.LOCK_UNLOCK.ordinal, doc.id, doc.isPasswordProtected)
+                    }
+                    OverflowItem(Icons.Filled.Compress, "Compress PDF") {
+                        overflowDoc = null
+                        onNavigateToTools(PdfToolCategory.COMPRESS.ordinal, doc.id, false)
+                    }
+                    OverflowItem(Icons.Filled.NoteAdd, "Add / Manage Pages") {
+                        overflowDoc = null
+                        onNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, doc.id, false)
+                    }
+                    OverflowItem(Icons.Filled.DocumentScanner, "Extract Text (OCR)") {
+                        overflowDoc = null
+                        onNavigateToTools(PdfToolCategory.OCR_TEXT.ordinal, doc.id, false)
+                    }
+                    OverflowItem(Icons.Filled.Print, "Print") {
+                        overflowDoc = null
+                        container.shareAndPrintHelper.printPdf(context, doc)
+                    }
+                    OverflowItem(Icons.Filled.Info, "File Details") {
+                        overflowDoc = null
+                        detailsTarget = doc
+                    }
+                    OverflowItem(Icons.Filled.Delete, "Delete", isDestructive = true) {
+                        overflowDoc = null
+                        deleteTargets = listOf(doc)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
         }
@@ -1412,6 +1472,7 @@ private fun HomeQuickToolsGrid(
     onEntrancePlayed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val motion = LocalDeloMotionProfile.current
     val rows = HomeQuickTools.chunked(columns.coerceAtLeast(1))
     val entranceProgress = remember { Animatable(if (playEntrance) 0f else 1f) }
     LaunchedEffect(Unit) {
@@ -1419,7 +1480,7 @@ private fun HomeQuickToolsGrid(
             onEntrancePlayed()
             entranceProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.54f, stiffness = 290f)
+                animationSpec = motion.liquidSpring()
             )
         }
     }
@@ -1433,7 +1494,7 @@ private fun HomeQuickToolsGrid(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 rowItems.forEachIndexed { colIndex, tool ->
-                    val stagger = ((rowIndex * columns + colIndex) * 0.045f).coerceAtMost(0.38f)
+                    val stagger = ((rowIndex * columns + colIndex) * 0.038f).coerceAtMost(0.32f)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -1441,11 +1502,12 @@ private fun HomeQuickToolsGrid(
                             .graphicsLayer {
                                 val raw = (entranceProgress.value - stagger) / (1f - stagger)
                                 val clamped = raw.coerceIn(0f, 1f)
-                                val bounceScale = 0.84f + 0.16f * raw.coerceIn(0f, 1.18f)
-                                alpha = clamped * clamped * (3f - 2f * clamped)
-                                scaleX = bounceScale
-                                scaleY = bounceScale
-                                translationY = (1f - raw.coerceIn(0f, 1.15f)) * 18f * density
+                                val eased = clamped * clamped * (3f - 2f * clamped)
+                                val s = 0.94f + 0.06f * eased
+                                alpha = eased
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - eased) * 10f * density
                             },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -1576,6 +1638,7 @@ private fun HomeAllHeader(
 @Composable
 private fun HomeEmptyStateBox(
     uiState: HomeUiState,
+    isFilesSection: Boolean = true,
     onNavigateToGallery: () -> Unit,
     onOpenSafPicker: () -> Unit,
     modifier: Modifier = Modifier
@@ -1583,9 +1646,9 @@ private fun HomeEmptyStateBox(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         val emptyTitle = when {
             uiState.searchQuery.isNotBlank() -> "No matches"
-            uiState.selectedTab == HomeTab.FAVORITES -> "No favorites yet"
-            uiState.selectedTab == HomeTab.RECENT -> "Nothing opened yet"
-            uiState.selectedTab == HomeTab.CREATED -> "No PDFs created yet"
+            isFilesSection && uiState.selectedTab == HomeTab.FAVORITES -> "No favorites yet"
+            isFilesSection && uiState.selectedTab == HomeTab.RECENT -> "Nothing opened yet"
+            isFilesSection && uiState.selectedTab == HomeTab.CREATED -> "No PDFs created yet"
             else -> "No PDFs here yet"
         }
         val emptySubtitle = when {
@@ -1824,8 +1887,8 @@ private fun PdfGridItemCard(
                 PdfThumbnailBox(
                     doc = doc,
                     renderCache = renderCache,
-                    thumbWidthPx = 160,
-                    thumbHeightPx = 213,
+                    thumbWidthPx = com.example.engine.PdfRenderCache.GRID_THUMB_WIDTH_PX,
+                    thumbHeightPx = com.example.engine.PdfRenderCache.GRID_THUMB_HEIGHT_PX,
                     isScrollInProgress = isScrollInProgress,
                     waitForScrollSettle = waitForScrollSettle,
                     modifier = Modifier.fillMaxSize()
@@ -1889,6 +1952,7 @@ private fun FabSheetOption(
                 }
             }
         },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier
             .clickable(onClick = onClick)
             .testTag(tag)
@@ -1906,6 +1970,7 @@ private fun OverflowItem(
     ListItem(
         headlineContent = { Text(label, color = tint) },
         leadingContent = { Icon(icon, contentDescription = null, tint = tint) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(onClick = onClick)
     )
 }

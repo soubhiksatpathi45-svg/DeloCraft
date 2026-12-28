@@ -314,12 +314,19 @@ class DeloCraftEngineTest {
 
     @Test
     fun `autoDetectPageBounds finds bright page rectangle and falls back gracefully on solid image`() {
-        val scene = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(scene)
-        canvas.drawColor(Color.rgb(28, 32, 40)) // dark desk
-        val pagePaint = android.graphics.Paint().apply { color = Color.rgb(245, 245, 242) }
+        val w = 300
+        val h = 400
+        val scene = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val px = IntArray(w * h) { Color.rgb(28, 32, 40) } // dark desk
+        val pageColor = Color.rgb(245, 245, 242)
         // White page occupying [0.15..0.85] x [0.12..0.88]
-        canvas.drawRect(45f, 48f, 255f, 352f, pagePaint)
+        for (y in 48 until 352) {
+            val rowOff = y * w
+            for (x in 45 until 255) {
+                px[rowOff + x] = pageColor
+            }
+        }
+        scene.setPixels(px, 0, w, 0, 0, w, h)
 
         val corners = imageEngine.autoDetectPageBounds(scene)
         scene.recycle()
@@ -860,10 +867,10 @@ class DeloCraftEngineTest {
     }
 
     @Test
-    fun `version name is 3_2_3 and parsePageRanges handles out-of-bounds safely`() = runTest {
-        assertEquals("3.2.3", BuildConfig.VERSION_NAME)
+    fun `version name is 3_2_4 and parsePageRanges handles out-of-bounds safely`() = runTest {
+        assertEquals("3.2.4", BuildConfig.VERSION_NAME)
         assertEquals(
-            "DeloCraft v3.2.3",
+            "DeloCraft v3.2.4",
             context.getString(com.example.R.string.app_version_label, BuildConfig.VERSION_NAME)
         )
 

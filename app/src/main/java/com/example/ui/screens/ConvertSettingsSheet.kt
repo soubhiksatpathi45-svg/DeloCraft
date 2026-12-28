@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -63,7 +64,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -118,11 +118,15 @@ import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ScalingOption
 import com.example.domain.model.SheetOrderOption
+import com.example.ui.components.DeloFolioLoader
+import com.example.ui.components.DeloShimmerBar
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PaperWatermarkSection
 import com.example.ui.components.formatWatermarkSummary
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.DeloSapphireInk
+import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloPalette
+import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -286,6 +290,10 @@ fun ConvertSettingsSheet(
     val passwordMismatch = protectWithPassword && password != confirmPassword
     val passwordEmpty = protectWithPassword && password.isEmpty()
 
+    val palette = LocalDeloPalette.current
+    val isDark = LocalDeloDarkTheme.current
+    val scheme = MaterialTheme.colorScheme
+
     ModalBottomSheet(
         onDismissRequest = {
             if (!conversionState.isConverting) {
@@ -294,22 +302,23 @@ fun ConvertSettingsSheet(
             }
         },
         sheetState = sheetState,
-        dragHandle = null
+        containerColor = palette.cardFill(isDark),
+        contentColor = scheme.onSurface,
+        dragHandle = null,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
+            val motion = LocalDeloMotionProfile.current
             AnimatedContent(
                 targetState = activeView,
                 transitionSpec = {
-                    val forward = targetState.ordinal >= initialState.ordinal
-                    val dir = if (forward) 1 else -1
-                    (fadeIn(tween(290, easing = DeloMotion.SilkEase)) +
-                        slideInHorizontally(tween(330, easing = DeloMotion.SilkEase)) { dir * it / 8 } +
-                        scaleIn(tween(320, easing = DeloMotion.SilkEase), initialScale = 0.978f)) togetherWith
-                        (fadeOut(tween(210, easing = DeloMotion.AppleEase)) +
-                            slideOutHorizontally(tween(270, easing = DeloMotion.AppleEase)) { -dir * it / 9 })
+                    DeloMotion.tabSwitchSpec(
+                        forward = targetState.ordinal >= initialState.ordinal,
+                        profile = motion
+                    )
                 },
                 label = "convert_sheet_view",
                 modifier = Modifier
@@ -415,7 +424,7 @@ fun ConvertSettingsSheet(
                                             )
                                             if (protectWithPassword) {
                                                 Text(
-                                                    text = "AES-128 encrypted",
+                                                    text = "AES-256 encrypted",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
@@ -1243,13 +1252,19 @@ fun ConvertSettingsSheet(
             onDismissRequest = {},
             title = { Text("Creating PDF…") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DeloFolioLoader(size = 56.dp)
                     Text(
                         text = if (perSheetCount > 1) "Building sheet $cur of $total…" else "Building page $cur of $total…",
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    LinearProgressIndicator(
-                        progress = { smoothProgress },
+                    DeloShimmerBar(
+                        progress = smoothProgress,
+                        height = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1447,6 +1462,7 @@ private fun PageLayoutPreviewCard(
                         .background(animatedBgColor)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                 ) {
+                    val paperAccent = LocalDeloPalette.current.lightScheme.primary
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val mPx = min(size.width, size.height) * marginFraction
                         val footerPx = if (includePageNumbers) size.height * 0.10f else 0f
@@ -1455,7 +1471,7 @@ private fun PageLayoutPreviewCard(
 
                         if (mPx > 1f) {
                             drawRect(
-                                color = DeloSapphireInk.copy(alpha = 0.45f),
+                                color = paperAccent.copy(alpha = 0.45f),
                                 topLeft = Offset(mPx, mPx),
                                 size = Size(availW, availH),
                                 style = Stroke(
@@ -1483,7 +1499,7 @@ private fun PageLayoutPreviewCard(
                             val imgH = (cellH - imgPad * 2f).coerceAtLeast(2f)
 
                             drawRoundRect(
-                                color = DeloSapphireInk.copy(alpha = 0.22f),
+                                color = paperAccent.copy(alpha = 0.22f),
                                 topLeft = Offset(imgLeft, imgTop),
                                 size = Size(imgW, imgH),
                                 cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
@@ -1502,7 +1518,7 @@ private fun PageLayoutPreviewCard(
                                 val labelLayout = textMeasurer.measure(
                                     text = "${slot + 1}",
                                     style = TextStyle(
-                                        color = if (pageBackground == PageBackgroundOption.DARK) Color.White else DeloSapphireInk,
+                                        color = if (pageBackground == PageBackgroundOption.DARK) Color.White else paperAccent,
                                         fontSize = if (perSheet <= 6) 7.sp else 5.sp,
                                         fontWeight = FontWeight.Bold
                                     )

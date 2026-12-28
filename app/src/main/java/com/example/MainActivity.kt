@@ -131,6 +131,11 @@ class MainActivity : ComponentActivity() {
 
             DeloCraftTheme(
                 themeMode = prefs.themeMode,
+                colorPalette = prefs.colorPalette,
+                motionStyle = prefs.motionStyle,
+                glassSurfaceStyle = prefs.glassSurfaceStyle,
+                cornerStyle = prefs.cornerStyle,
+                ambientGlowEnabled = prefs.ambientGlowEnabled,
                 reducedGlassEffects = profile.reducedGlassEffects
             ) {
                 val navController = rememberNavController()
@@ -225,22 +230,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val smoothNavMs = (navMs * 1.15f).toInt().coerceIn(220, 460)
-                val popMs = (smoothNavMs * 0.92f).toInt()
+                val activeMotionProfile = com.example.ui.theme.LocalDeloMotionProfile.current
+                val smoothNavMs = (navMs * activeMotionProfile.navDurationMultiplier).toInt().coerceIn(190, 560)
+                val popMs = (smoothNavMs * 0.90f).toInt()
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Main UI pre-warmed beneath the intro overlay for zero-hitch seamless opening
+                    // Main UI pre-warmed beneath the intro overlay for zero-hitch editorial reveal
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 if (!splashCompleted.value) {
                                     val p = revealProgress.value
-                                    val s = 0.945f + 0.055f * p
+                                    val s = 1.028f - 0.028f * p
                                     scaleX = s
                                     scaleY = s
-                                    translationY = (1f - p) * 18f * densityPx
-                                    alpha = (0.18f + 0.82f * p).coerceIn(0f, 1f)
+                                    translationY = (1f - p) * 10f * densityPx
+                                    alpha = (0.20f + 0.80f * p).coerceIn(0f, 1f)
                                 } else {
                                     scaleX = 1f
                                     scaleY = 1f
@@ -253,35 +259,23 @@ class MainActivity : ComponentActivity() {
                             navController = navController,
                             startDestination = startDestination,
                             enterTransition = {
-                                fadeIn(tween((smoothNavMs * 0.85f).toInt(), easing = silkEase)) +
-                                    scaleIn(tween(smoothNavMs, easing = silkEase), initialScale = 0.972f) +
-                                    slideInHorizontally(tween(smoothNavMs, easing = silkEase)) { it / 5 }
+                                fadeIn(tween((smoothNavMs * 0.72f).toInt(), delayMillis = (smoothNavMs * 0.14f).toInt(), easing = DeloMotion.IosEase)) +
+                                    slideInHorizontally(tween(smoothNavMs, easing = DeloMotion.IosEase)) { it / 8 }
                             },
                             exitTransition = {
-                                fadeOut(tween((smoothNavMs * 0.85f).toInt(), easing = appleLaunchEase), targetAlpha = 0.45f) +
-                                    scaleOut(tween(smoothNavMs, easing = silkEase), targetScale = 0.968f) +
-                                    slideOutHorizontally(tween(smoothNavMs, easing = silkEase)) { -it / 8 }
+                                fadeOut(tween((smoothNavMs * 0.36f).toInt(), easing = appleLaunchEase)) +
+                                    slideOutHorizontally(tween((smoothNavMs * 0.65f).toInt(), easing = appleLaunchEase)) { -it / 16 }
                             },
                             popEnterTransition = {
-                                fadeIn(tween((popMs * 0.88f).toInt(), easing = silkEase), initialAlpha = 0.45f) +
-                                    scaleIn(tween(popMs, easing = silkEase), initialScale = 0.968f) +
-                                    slideInHorizontally(tween(popMs, easing = silkEase)) { -it / 8 }
+                                fadeIn(tween((popMs * 0.72f).toInt(), delayMillis = (popMs * 0.12f).toInt(), easing = DeloMotion.IosEase)) +
+                                    slideInHorizontally(tween(popMs, easing = DeloMotion.IosEase)) { -it / 12 }
                             },
                             popExitTransition = {
-                                fadeOut(tween((popMs * 0.82f).toInt(), easing = appleLaunchEase)) +
-                                    scaleOut(tween(popMs, easing = silkEase), targetScale = 0.972f) +
-                                    slideOutHorizontally(tween(popMs, easing = silkEase)) { it / 5 }
+                                fadeOut(tween((popMs * 0.36f).toInt(), easing = appleLaunchEase)) +
+                                    slideOutHorizontally(tween((popMs * 0.65f).toInt(), easing = appleLaunchEase)) { it / 10 }
                             }
                         ) {
-                            composable<DeloRoute.PermissionGate>(
-                                enterTransition = {
-                                    fadeIn(tween((smoothNavMs * 1.25f).toInt(), easing = silkEase)) +
-                                        scaleIn(
-                                            animationSpec = tween((smoothNavMs * 1.25f).toInt(), easing = silkEase),
-                                            initialScale = 0.97f
-                                        )
-                                }
-                            ) {
+                            composable<DeloRoute.PermissionGate> {
                                 PermissionGateScreen(
                                     onPermissionGranted = {
                                         homeViewModel.refreshDevicePdfs(force = true)
@@ -295,15 +289,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            composable<DeloRoute.Home>(
-                                enterTransition = {
-                                    fadeIn(tween((smoothNavMs * 1.25f).toInt(), easing = silkEase)) +
-                                        scaleIn(
-                                            animationSpec = tween((smoothNavMs * 1.25f).toInt(), easing = silkEase),
-                                            initialScale = 0.97f
-                                        )
-                                }
-                            ) {
+                            composable<DeloRoute.Home> {
                         HomeScreen(
                             container = appContainer,
                             homeViewModel = homeViewModel,

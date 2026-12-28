@@ -91,6 +91,7 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -187,9 +188,11 @@ fun GalleryPickerScreen(
         else candidates.filter { it.bucket == activeBucket }
     }
 
-    val bottomSurface = if (isDark) Color(0xFF151926) else MaterialTheme.colorScheme.surface
-    val cameraTileBg = if (isDark) Color(0xFF1E2438) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-    val cameraTileTint = if (isDark) Color.White else MaterialTheme.colorScheme.primary
+    val palette = LocalDeloPalette.current
+    val scheme = MaterialTheme.colorScheme
+    val bottomSurface = palette.barBg(isDark)
+    val cameraTileBg = if (isDark) palette.darkCardFill else scheme.primaryContainer.copy(alpha = 0.72f)
+    val cameraTileTint = scheme.primary
 
     LiquidGlassBackdrop {
         Scaffold(
@@ -257,7 +260,7 @@ fun GalleryPickerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isDark) Color(0xFF10131F) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                    .background(if (isDark) palette.darkCardFill else scheme.surfaceVariant.copy(alpha = 0.65f))
                             ) {
                                 items(orderedSelection.toList(), key = { "sel_$it" }) { uri ->
                                     Box(

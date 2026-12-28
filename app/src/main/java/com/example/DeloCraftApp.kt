@@ -60,6 +60,7 @@ class AppContainer(private val application: Application) {
         paperWatermarkEngine
     ) { performanceProfile }
     val pdfRenderCache = PdfRenderCache(application, performanceProfile)
+    val ocrEngine = com.example.engine.PdfOcrEngine(application, storageHelper, pdfEditorEngine) { performanceProfile }
     val shareAndPrintHelper = ShareAndPrintHelper(application, storageHelper)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -103,9 +104,10 @@ class DeloCraftApp : Application(), ImageLoaderFactory {
         }
         container = AppContainer(this)
 
-        // Warm PDFBox & clean stale temp scratch files off the main thread so cold start is instant
+        // Warm PDFBox, immediately wipe leftover decrypted PDFs, and prune stale scratch files off the main thread
         appScope.launch {
             runCatching { PDFBoxResourceLoader.init(applicationContext) }
+            runCatching { container.storageHelper.pruneUnlockedTempFiles() }
             runCatching { container.storageHelper.pruneStaleTempFiles(maxAgeMs = 12L * 60L * 60L * 1000L) }
         }
 

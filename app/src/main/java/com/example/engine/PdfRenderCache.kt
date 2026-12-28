@@ -58,18 +58,20 @@ class PdfRenderCache(
 
     companion object {
         private const val TAG = "PdfRenderCache"
-        const val LIST_THUMB_WIDTH_PX = 120
-        const val LIST_THUMB_HEIGHT_PX = 160
-        private const val MAX_THUMB_WIDTH_PX = 160
-        private const val MAX_THUMB_HEIGHT_PX = 220
+        const val LIST_THUMB_WIDTH_PX = 240
+        const val LIST_THUMB_HEIGHT_PX = 320
+        const val GRID_THUMB_WIDTH_PX = 360
+        const val GRID_THUMB_HEIGHT_PX = 480
+        private const val MAX_THUMB_WIDTH_PX = 400
+        private const val MAX_THUMB_HEIGHT_PX = 534
         private const val DISK_CACHE_DIR_NAME = "pdf_thumbs"
-        private const val DISK_CACHE_MAX_BYTES = 64L * 1024L * 1024L
-        private const val DISK_CACHE_TRIM_TARGET_BYTES = 48L * 1024L * 1024L
+        private const val DISK_CACHE_MAX_BYTES = 96L * 1024L * 1024L
+        private const val DISK_CACHE_TRIM_TARGET_BYTES = 72L * 1024L * 1024L
         private const val DISK_CACHE_MAX_FILES = 900
         private const val DISK_CACHE_TRIM_TARGET_FILES = 700
         private const val PRUNE_EVERY_N_WRITES = 40
         private const val STALE_TMP_AGE_MS = 5L * 60L * 1000L
-        private const val WEBP_QUALITY = 80
+        private const val WEBP_QUALITY = 90
         private const val MAX_FAILED_CACHE_ENTRIES = 512
 
         /**
@@ -254,10 +256,12 @@ class PdfRenderCache(
 
     private fun resolveThumbDimensions(targetWidthPx: Int, targetHeightPx: Int): Pair<Int, Int> {
         val profile = performanceProfile
-        val maxW = profile.thumbnailWidthPx.coerceIn(LIST_THUMB_WIDTH_PX, MAX_THUMB_WIDTH_PX)
+        val maxW = profile.thumbnailWidthPx.coerceIn(120, MAX_THUMB_WIDTH_PX)
         val effectiveW = targetWidthPx.coerceIn(64, maxW)
         val effectiveH = if (targetHeightPx > 0) {
-            targetHeightPx.coerceIn(64, MAX_THUMB_HEIGHT_PX)
+            val aspectRatio = targetHeightPx.toFloat() / targetWidthPx.coerceAtLeast(1).toFloat()
+            val scaledH = if (effectiveW < targetWidthPx) (effectiveW * aspectRatio).roundToInt() else targetHeightPx
+            scaledH.coerceIn(64, MAX_THUMB_HEIGHT_PX)
         } else {
             (effectiveW * 4f / 3f).roundToInt().coerceIn(64, MAX_THUMB_HEIGHT_PX)
         }
@@ -335,6 +339,7 @@ class PdfRenderCache(
             configName = profile.thumbnailBitmapConfig.name
         )
         thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+        if (SecurityCryptoEngine.isSensitiveTempPath(pathOrUri)) return@withContext null
         if (failedKeys.containsKey(key)) return@withContext null
 
         val diskName = "${resolveDiskHash(key)}.webp"
@@ -389,16 +394,19 @@ class PdfRenderCache(
         thumbMemoryCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
         if (failedKeys.containsKey(key)) return null
 
+        val isSensitive = SecurityCryptoEngine.isSensitiveTempPath(pathOrUri)
         val diskName = "${resolveDiskHash(key)}.webp"
-        val diskHit = withContext(diskReadDispatcher) {
-            currentCoroutineContext().ensureActive()
-            readDiskThumbnail(diskName)
-        }
-        if (diskHit != null) {
-            trackKeyForPath(pathOrUri, key)
-            trackDiskFile(pathOrUri, diskName)
-            thumbMemoryCache.put(key, diskHit)
-            return diskHit
+        if (!isSensitive) {
+            val diskHit = withContext(diskReadDispatcher) {
+                currentCoroutineContext().ensureActive()
+                readDiskThumbnail(diskName)
+            }
+            if (diskHit != null) {
+                trackKeyForPath(pathOrUri, key)
+                trackDiskFile(pathOrUri, diskName)
+                thumbMemoryCache.put(key, diskHit)
+                return diskHit
+            }
         }
 
         val entry = inFlightThumbs.compute(key) { _, existing ->
@@ -422,9 +430,11 @@ class PdfRenderCache(
                         if (rendered != null) {
                             trackKeyForPath(pathOrUri, key)
                             thumbMemoryCache.put(key, rendered)
-                            // Compress & prune asynchronously so UI receives bitmap immediately.
-                            diskWriteScope.launch {
-                                writeDiskThumbnailAtomic(pathOrUri, diskName, rendered)
+                            // Never persist decrypted temp PDF pages to the unencrypted disk cache.
+                            if (!isSensitive) {
+                                diskWriteScope.launch {
+                                    writeDiskThumbnailAtomic(pathOrUri, diskName, rendered)
+                                }
                             }
                             rendered
                         } else {
@@ -620,8 +630,12 @@ class PdfRenderCache(
                 bitmap.compress(format, WEBP_QUALITY, out)
             }
             if (written && tmp.length() > 0L) {
-                if (target.exists()) target.delete()
-                if (tmp.renameTo(target)) {
+                val moved = tmp.renameTo(target) || runCatching {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                    target.exists() && target.length() > 0L
+                }.getOrDefault(false)
+                if (moved) {
                     trackDiskFile(pathOrUri, fileName)
                 } else {
                     tmp.delete()
@@ -650,12 +664,17 @@ class PdfRenderCache(
             }
             val files = allEntries.filter { it.isFile && it.name.endsWith(".webp") }
             var totalBytes = files.sumOf { it.length() }
-            if (files.size <= DISK_CACHE_MAX_FILES && totalBytes <= DISK_CACHE_MAX_BYTES) return
+            val isBudget = performanceProfile.isBudgetTier
+            val maxFiles = if (isBudget) 450 else DISK_CACHE_MAX_FILES
+            val trimFiles = if (isBudget) 340 else DISK_CACHE_TRIM_TARGET_FILES
+            val maxBytes = if (isBudget) 48L * 1024L * 1024L else DISK_CACHE_MAX_BYTES
+            val trimBytes = if (isBudget) 36L * 1024L * 1024L else DISK_CACHE_TRIM_TARGET_BYTES
+            if (files.size <= maxFiles && totalBytes <= maxBytes) return
 
             val sorted = files.sortedBy { it.lastModified() }
             var remainingCount = sorted.size
             for (f in sorted) {
-                if (remainingCount <= DISK_CACHE_TRIM_TARGET_FILES && totalBytes <= DISK_CACHE_TRIM_TARGET_BYTES) {
+                if (remainingCount <= trimFiles && totalBytes <= trimBytes) {
                     break
                 }
                 val len = f.length()
@@ -773,9 +792,12 @@ class PdfRenderCache(
             val renderer = obtainRendererLocked(pathOrUri) ?: return@withLock null
             if (pageIndex !in 0 until renderer.pageCount) return@withLock null
             renderer.openPage(pageIndex).use { page ->
-                val w = targetWidthPx.coerceIn(120, 2200)
-                val ratio = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
-                val h = (w * ratio).roundToInt().coerceIn(120, 3200)
+                val pageW = page.width.toFloat().coerceAtLeast(1f)
+                val pageH = page.height.toFloat().coerceAtLeast(1f)
+                val desiredW = targetWidthPx.coerceIn(120, 2200).toFloat()
+                val uniformScale = kotlin.math.min(desiredW / pageW, 3200f / pageH)
+                val w = (pageW * uniformScale).roundToInt().coerceIn(120, 2200)
+                val h = (pageH * uniformScale).roundToInt().coerceIn(120, 3200)
                 val renderBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 workingBmp = renderBmp
                 renderBmp.eraseColor(Color.WHITE)
@@ -862,9 +884,12 @@ class PdfRenderCache(
                 PdfRenderer(fd).use { renderer ->
                     if (pageIndex !in 0 until renderer.pageCount) return null
                     renderer.openPage(pageIndex).use { page ->
-                        val w = targetWidthPx.coerceIn(120, 1280)
-                        val ratio = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
-                        val h = (w * ratio).roundToInt().coerceIn(120, 1920)
+                        val pageW = page.width.toFloat().coerceAtLeast(1f)
+                        val pageH = page.height.toFloat().coerceAtLeast(1f)
+                        val desiredW = targetWidthPx.coerceIn(120, 1280).toFloat()
+                        val uniformScale = kotlin.math.min(desiredW / pageW, 1920f / pageH)
+                        val w = (pageW * uniformScale).roundToInt().coerceIn(120, 1280)
+                        val h = (pageH * uniformScale).roundToInt().coerceIn(120, 1920)
                         val renderBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         var returnedSame = false
                         try {

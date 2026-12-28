@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,6 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -67,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +117,7 @@ import com.example.ui.components.EmptyDocumentsState
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import java.io.File
@@ -352,12 +357,10 @@ fun WorkspaceScreen(
                                     } else {
                                         "Convert to PDF"
                                     }
+                                    val motion = LocalDeloMotionProfile.current
                                     AnimatedContent(
                                         targetState = ctaLabel,
-                                        transitionSpec = {
-                                            fadeIn(tween(260, easing = DeloMotion.SilkEase))
-                                                .togetherWith(fadeOut(tween(180, easing = DeloMotion.AppleEase)))
-                                        },
+                                        transitionSpec = { DeloMotion.fadeThroughSpec(motion) },
                                         label = "workspace_cta_label"
                                     ) { labelText ->
                                         Text(
@@ -714,11 +717,23 @@ fun WorkspaceScreen(
     }
 
     if (showAddSheet) {
-        ModalBottomSheet(onDismissRequest = { showAddSheet = false }) {
+        val addPalette = com.example.ui.theme.LocalDeloPalette.current
+        val addDark = com.example.ui.theme.LocalDeloDarkTheme.current
+        val addScheme = MaterialTheme.colorScheme
+        val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAddSheet = false },
+            sheetState = addSheetState,
+            containerColor = addPalette.cardFill(addDark),
+            contentColor = addScheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = addScheme.onSurfaceVariant.copy(alpha = 0.42f)) },
+            modifier = Modifier.statusBarsPadding()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(bottom = 16.dp)
             ) {
                 Text(
@@ -729,6 +744,7 @@ fun WorkspaceScreen(
                 ListItem(
                     headlineContent = { Text("Import from Gallery") },
                     leadingContent = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable {
                         showAddSheet = false
                         onAddFromGallery()
@@ -737,6 +753,7 @@ fun WorkspaceScreen(
                 ListItem(
                     headlineContent = { Text("Scan with Camera") },
                     leadingContent = { Icon(Icons.Filled.CameraAlt, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable {
                         showAddSheet = false
                         onAddFromCamera()

@@ -17,8 +17,8 @@ android {
     applicationId = "com.delocraft.pdfmaker"
     minSdk = 24
     targetSdk = 37
-    versionCode = 5
-    versionName = "3.2.3"
+    versionCode = 6
+    versionName = "3.2.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -135,6 +135,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.mlkit.subject.segmentation)
+  implementation(libs.mlkit.text.recognition)
   implementation(libs.pdfbox.android)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)

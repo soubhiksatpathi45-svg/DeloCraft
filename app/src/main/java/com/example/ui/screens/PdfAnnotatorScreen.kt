@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -30,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,9 +53,11 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.example.ui.components.DeloFolioLoader
+import com.example.ui.components.DeloOrbitalSpinner
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,13 +119,14 @@ import com.example.domain.model.PdfSignaturePlacement
 import com.example.domain.model.PdfTextAnnotation
 import com.example.domain.model.SavedSignature
 import com.example.ui.components.PasswordPromptDialog
-import com.example.ui.theme.DeloSapphireInk
+import com.example.engine.SecurityCryptoEngine
 import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.hypot
 import kotlin.math.min
@@ -257,7 +261,7 @@ fun PdfAnnotatorScreen(
             tempUnlocked = null
             if (temp != null) {
                 container.pdfRenderCache.invalidateForDocument(temp.absolutePath)
-                container.appScope.launch { runCatching { temp.delete() } }
+                container.appScope.launch { SecurityCryptoEngine.secureDelete(temp) }
             }
         }
     }
@@ -282,7 +286,7 @@ fun PdfAnnotatorScreen(
                             tempUnlocked = file
                             if (previous != null) {
                                 container.pdfRenderCache.invalidateForDocument(previous.absolutePath)
-                                container.appScope.launch { runCatching { previous.delete() } }
+                                container.appScope.launch { SecurityCryptoEngine.secureDelete(previous) }
                             }
                             unlockedPassword = pwd
                             val (pages, _) = container.devicePdfScanner.inspectPdf(null, file.absolutePath)
@@ -377,11 +381,13 @@ fun PdfAnnotatorScreen(
     }
 
     val isDark = LocalDeloDarkTheme.current
-    val canvasDesk = if (isDark) Color(0xFF121519) else Color(0xFFE0E6F0)
-    val chromeBg = if (isDark) Color(0xFF1E242B) else Color.White
-    val chromeFg = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val chromeMuted = if (isDark) Color(0xFF9AA0A6) else MaterialTheme.colorScheme.onSurfaceVariant
-    val activeSwatchRing = if (isDark) Color.White else DeloSapphireInk
+    val palette = LocalDeloPalette.current
+    val scheme = MaterialTheme.colorScheme
+    val canvasDesk = if (isDark) palette.darkBgMid else scheme.background
+    val chromeBg = palette.cardFill(isDark)
+    val chromeFg = scheme.onSurface
+    val chromeMuted = scheme.onSurfaceVariant
+    val activeSwatchRing = if (isDark) scheme.tertiary else scheme.primary
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -441,7 +447,7 @@ fun PdfAnnotatorScreen(
                 ) {
                     val bmp = pageBitmap
                     if (bmp == null || bmp.isRecycled) {
-                        CircularProgressIndicator()
+                        DeloFolioLoader(size = 64.dp, label = "Loading page…")
                     } else {
                         var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
                         val aspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
@@ -619,7 +625,7 @@ fun PdfAnnotatorScreen(
                                 androidx.compose.runtime.key(sig.id) {
                                     val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.imagePath) {
                                         value = withContext(Dispatchers.IO) {
-                                            runCatching { BitmapFactory.decodeFile(sig.imagePath) }.getOrNull()
+                                            SecurityCryptoEngine.decodeProtectedBitmap(sig.imagePath)
                                         }
                                     }
                                     val loadedSigBmp = sigBmp
@@ -945,7 +951,15 @@ fun PdfAnnotatorScreen(
 
     // Saved Signatures Vault Bottom Sheet
     if (showSignatureVaultSheet) {
-        ModalBottomSheet(onDismissRequest = { showSignatureVaultSheet = false }) {
+        val vaultSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSignatureVaultSheet = false },
+            sheetState = vaultSheetState,
+            containerColor = palette.cardFill(isDark),
+            contentColor = scheme.onSurface,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
+            modifier = Modifier.statusBarsPadding()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -969,6 +983,13 @@ fun PdfAnnotatorScreen(
                     }
                 }
 
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 if (savedSignatures.isEmpty()) {
                     Text(
                         text = "No saved signatures yet. Draw your signature once and reuse it across any PDF.",
@@ -980,7 +1001,7 @@ fun PdfAnnotatorScreen(
                     savedSignatures.forEach { sig ->
                         val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.filePath) {
                             value = withContext(Dispatchers.IO) {
-                                runCatching { BitmapFactory.decodeFile(sig.filePath) }.getOrNull()
+                                SecurityCryptoEngine.decodeProtectedBitmap(sig.filePath)
                             }
                         }
                         val loadedVaultBmp = sigBmp
@@ -1033,6 +1054,7 @@ fun PdfAnnotatorScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+                }
             }
         }
     }
@@ -1066,7 +1088,7 @@ fun PdfAnnotatorScreen(
             text = {
                 if (isSaving) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        DeloOrbitalSpinner(size = 24.dp)
                         Text("Saving your changes…")
                     }
                 } else {
@@ -1225,11 +1247,12 @@ private fun SignaturePadDialog(
                     if (isSavingSig || strokes.isEmpty()) return@Button
                     isSavingSig = true
                     scope.launch {
-                        val savedFile = File(container.storageHelper.signaturesDir, "sig_${UUID.randomUUID()}.png")
+                        val savedFile = File(container.storageHelper.signaturesDir, "sig_${UUID.randomUUID()}.sigenc")
                         val savedOk = withContext(Dispatchers.IO) {
                             val w = 720
                             val h = 280
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            var pngBytes: ByteArray? = null
                             try {
                                 val canvas = Canvas(bmp)
                                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1249,12 +1272,15 @@ private fun SignaturePadDialog(
                                     canvas.drawPath(path, paint)
                                 }
                                 runCatching {
-                                    FileOutputStream(savedFile).use { out ->
-                                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                                    }
-                                    savedFile.exists() && savedFile.length() > 0L
+                                    val baos = ByteArrayOutputStream()
+                                    bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                                    pngBytes = baos.toByteArray()
+                                    val payload = pngBytes ?: return@runCatching false
+                                    SecurityCryptoEngine.writeEncryptedFile(savedFile, payload) &&
+                                        savedFile.exists() && savedFile.length() > 0L
                                 }.getOrDefault(false)
                             } finally {
+                                pngBytes?.fill(0)
                                 if (!bmp.isRecycled) bmp.recycle()
                             }
                         }
@@ -1265,7 +1291,7 @@ private fun SignaturePadDialog(
                             )
                             onSignatureCreated(sig)
                         } else {
-                            savedFile.delete()
+                            withContext(Dispatchers.IO) { SecurityCryptoEngine.secureDelete(savedFile) }
                             isSavingSig = false
                         }
                     }

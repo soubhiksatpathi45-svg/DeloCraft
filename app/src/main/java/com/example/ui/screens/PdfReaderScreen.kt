@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Print
@@ -53,8 +54,8 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.example.ui.components.DeloFolioLoader
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -100,9 +101,11 @@ import com.example.AppContainer
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ReaderScrollMode
+import com.example.engine.SecurityCryptoEngine
 import com.example.ui.components.DeloDropdownMenu
 import com.example.ui.components.DeloDropdownMenuItem
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.components.ReaderOcrBottomSheet
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import kotlinx.coroutines.FlowPreview
@@ -139,6 +142,8 @@ fun PdfReaderScreen(
     var showChrome by remember { mutableStateOf(true) }
     var showJumpDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showOcrSheet by remember { mutableStateOf(false) }
+    var unlockedPassword by remember { mutableStateOf<String?>(null) }
 
     var currentPage by remember { mutableIntStateOf(0) }
     var hasRestoredInitialPage by remember(documentId) { mutableStateOf(false) }
@@ -203,9 +208,10 @@ fun PdfReaderScreen(
         onDispose {
             val temp = unlockedTempFile
             unlockedTempFile = null
+            unlockedPassword = null
             if (temp != null) {
                 container.pdfRenderCache.invalidateForDocument(temp.absolutePath)
-                container.appScope.launch { runCatching { temp.delete() } }
+                container.appScope.launch { SecurityCryptoEngine.secureDelete(temp) }
             }
         }
     }
@@ -233,12 +239,13 @@ fun PdfReaderScreen(
                             unlockedTempFile = unlocked
                             if (previous != null) {
                                 container.pdfRenderCache.invalidateForDocument(previous.absolutePath)
-                                container.appScope.launch { runCatching { previous.delete() } }
+                                container.appScope.launch { SecurityCryptoEngine.secureDelete(previous) }
                             }
                             val (pages, _) = container.devicePdfScanner.inspectPdf(null, unlocked.absolutePath)
                             if (pages > 0) {
                                 pageCount = pages
                                 activeRenderPath = unlocked.absolutePath
+                                unlockedPassword = entered
                                 needsPassword = false
                                 passwordError = null
                             } else {
@@ -366,7 +373,7 @@ fun PdfReaderScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    DeloFolioLoader(size = 72.dp, label = "Opening document…")
                 }
             } else {
                 var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -399,8 +406,8 @@ fun PdfReaderScreen(
                             onDoubleTap = {
                                 scope.launch {
                                     if (zoomAnim.value > 1.2f) {
-                                        launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
-                                        launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                        launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 380f)) }
+                                        launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.88f, stiffness = 380f)) }
                                     } else {
                                         zoomAnim.animateTo(2.4f, DeloMotion.snappySpring())
                                     }
@@ -547,8 +554,8 @@ fun PdfReaderScreen(
                     Surface(
                         onClick = {
                             scope.launch {
-                                launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
-                                launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 380f)) }
+                                launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.88f, stiffness = 380f)) }
                             }
                         },
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.94f),
@@ -558,7 +565,7 @@ fun PdfReaderScreen(
                     ) {
                         Text(
                             text = zoomLabel,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSecondary,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
@@ -625,8 +632,8 @@ fun PdfReaderScreen(
                                             ReaderScrollMode.VERTICAL
                                         }
                                         scope.launch {
-                                            launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f)) }
-                                            launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.82f, stiffness = 360f)) }
+                                            launch { zoomAnim.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 380f)) }
+                                            launch { panAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.88f, stiffness = 380f)) }
                                         }
                                     },
                                     modifier = Modifier.testTag("reader_scroll_toggle")
@@ -649,6 +656,14 @@ fun PdfReaderScreen(
                                                 expanded = showOverflowMenu,
                                                 onDismissRequest = { showOverflowMenu = false }
                                             ) {
+                                                DeloDropdownMenuItem(
+                                                    text = "Extract Text (OCR)",
+                                                    leadingIcon = Icons.Filled.DocumentScanner,
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        showOcrSheet = true
+                                                    }
+                                                )
                                                 DeloDropdownMenuItem(
                                                     text = "Edit / Annotate",
                                                     leadingIcon = Icons.Filled.Edit,
@@ -676,6 +691,12 @@ fun PdfReaderScreen(
                                             }
                                         }
                                     } else {
+                                        IconButton(
+                                            onClick = { showOcrSheet = true },
+                                            modifier = Modifier.testTag("reader_ocr_button")
+                                        ) {
+                                            Icon(Icons.Filled.DocumentScanner, contentDescription = "Extract Text (OCR)")
+                                        }
                                         IconButton(
                                             onClick = { onOpenAnnotator(currentDoc.id) },
                                             modifier = Modifier.testTag("reader_annotate_button")
@@ -815,6 +836,35 @@ fun PdfReaderScreen(
             }
         )
     }
+
+    val ocrDoc = doc
+    if (showOcrSheet && ocrDoc != null && pageCount > 0 && !needsPassword) {
+        ReaderOcrBottomSheet(
+            doc = ocrDoc,
+            currentPageIndex = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+            pageCount = pageCount,
+            unlockedPassword = unlockedPassword,
+            container = container,
+            onDismiss = { showOcrSheet = false },
+            onMessage = { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onSavedTextPdf = { res ->
+                scope.launch {
+                    val reg = container.pdfRepository.registerCreatedPdf(
+                        res.filePath, res.contentUri, res.displayName,
+                        res.fileSizeBytes, res.pageCount, false
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        "Saved searchable PDF: ${reg.displayName}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    showOcrSheet = false
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -851,7 +901,7 @@ private fun PdfRenderedPageCard(
         tonalElevation = 0.dp,
         shadowElevation = if (nightMode || isDark) 2.dp else 4.dp,
         border = if (!nightMode && !isDark) {
-            androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
         } else null,
         color = if (nightMode) Color(0xFF1A1D22) else Color.White,
         modifier = Modifier.fillMaxWidth()
@@ -864,6 +914,7 @@ private fun PdfRenderedPageCard(
             Image(
                 bitmap = pageImage,
                 contentDescription = "Page ${pageIndex + 1}",
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = pageAlpha.value },
@@ -876,7 +927,7 @@ private fun PdfRenderedPageCard(
                     .aspectRatio(0.75f),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                DeloFolioLoader(size = 44.dp)
             }
         }
     }

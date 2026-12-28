@@ -22,8 +22,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import com.example.ui.components.DeloFolioLoader
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -286,7 +286,7 @@ fun rememberToolActionController(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(vertical = 6.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                    DeloFolioLoader(size = 44.dp)
                     Text(label, style = MaterialTheme.typography.bodyMedium)
                 }
             },
@@ -394,6 +394,7 @@ fun rememberToolActionController(
                 DeloToolId.MANAGE_PAGES -> currentOnNavigateToTools(PdfToolCategory.MANAGE_APPEND.ordinal, -1L, false)
                 DeloToolId.SPLIT_PDF -> currentOnNavigateToTools(PdfToolCategory.SPLIT.ordinal, -1L, false)
                 DeloToolId.PAGES_PER_SHEET -> currentOnNavigateToTools(PdfToolCategory.PAGES_PER_SHEET.ordinal, -1L, false)
+                DeloToolId.OCR_TEXT -> currentOnNavigateToTools(PdfToolCategory.OCR_TEXT.ordinal, -1L, false)
 
                 DeloToolId.MORE -> currentOnNavigateToToolsHub()
             }

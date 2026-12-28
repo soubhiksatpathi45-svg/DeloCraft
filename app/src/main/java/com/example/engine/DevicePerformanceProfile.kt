@@ -30,7 +30,8 @@ data class DevicePerformanceProfile(
     val maxParallelWorkers: Int,
     val reducedGlassEffects: Boolean,
     val splashDurationMs: Long,
-    val navTransitionDurationMs: Int
+    val navTransitionDurationMs: Int,
+    val totalRamBytes: Long = 0L
 ) {
     val tierLabel: String
         get() = when {
@@ -64,15 +65,24 @@ data class DevicePerformanceProfile(
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRam = runCatching { am?.isLowRamDevice ?: false }.getOrDefault(false)
             val memClassMb = runCatching { am?.memoryClass ?: 128 }.getOrDefault(128).coerceAtLeast(64)
+            val totalRamBytes = runCatching {
+                val info = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(info)
+                info.totalMem
+            }.getOrDefault(0L)
             val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-            val autoBudget = isLowRam || memClassMb <= 192 || cores <= 4
+            // Treat 2GB, 3GB, and 4GB RAM devices (reported ~3.4-4.2 GB totalMem) as budget tier
+            // even when paired with 8-core CPUs and 256MB memoryClass.
+            val is4GbOrLess = totalRamBytes in 1L..4_600_000_000L
+            val autoBudget = isLowRam || is4GbOrLess || memClassMb <= 192 || cores <= 4
 
             return fromMetrics(
                 mode = mode,
                 isLowRamDevice = isLowRam,
                 memoryClassMb = memClassMb,
                 cpuCores = cores,
-                autoBudget = autoBudget
+                autoBudget = autoBudget,
+                totalRamBytes = totalRamBytes
             )
         }
 
@@ -81,7 +91,11 @@ data class DevicePerformanceProfile(
             isLowRamDevice: Boolean,
             memoryClassMb: Int,
             cpuCores: Int,
-            autoBudget: Boolean = isLowRamDevice || memoryClassMb <= 192 || cpuCores <= 4
+            totalRamBytes: Long = 0L,
+            autoBudget: Boolean = isLowRamDevice ||
+                (totalRamBytes in 1L..4_600_000_000L) ||
+                memoryClassMb <= 192 ||
+                cpuCores <= 4
         ): DevicePerformanceProfile {
             val effectiveBudget = when (mode) {
                 PerformanceMode.LITE -> true
@@ -91,8 +105,8 @@ data class DevicePerformanceProfile(
 
             return if (effectiveBudget) {
                 val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(memoryClassMb * 1024)
-                val targetKb = (heapKb * 0.10f).toInt()
-                val thumbCacheKb = targetKb.coerceIn(6 * 1024, 24 * 1024)
+                val targetKb = (heapKb * 0.085f).toInt()
+                val thumbCacheKb = targetKb.coerceIn(6 * 1024, 16 * 1024)
                 DevicePerformanceProfile(
                     mode = mode,
                     isLowRamDevice = isLowRamDevice,
@@ -100,25 +114,26 @@ data class DevicePerformanceProfile(
                     cpuCores = cpuCores,
                     isBudgetTier = true,
                     thumbnailCacheMaxKb = thumbCacheKb,
-                    coilMemoryCachePercent = 0.10,
-                    coilDiskCacheBytes = 28L * 1024L * 1024L,
-                    thumbnailWidthPx = 120,
+                    coilMemoryCachePercent = 0.08,
+                    coilDiskCacheBytes = 24L * 1024L * 1024L,
+                    thumbnailWidthPx = 160,
                     maxReaderPageWidthPx = 1080,
-                    maxExportLongEdgeCapPx = 2200,
+                    maxExportLongEdgeCapPx = 2000,
                     // RGB_565 uses exactly 50% RAM of ARGB_8888 for opaque white PDF pages
                     thumbnailBitmapConfig = Bitmap.Config.RGB_565,
                     readerBitmapConfig = Bitmap.Config.RGB_565,
                     useTempFileOnlyForPdfBox = true,
-                    pdfBoxMaxHeapBytes = 8L * 1024L * 1024L,
+                    pdfBoxMaxHeapBytes = 6L * 1024L * 1024L,
                     maxParallelWorkers = 1,
                     reducedGlassEffects = true,
-                    splashDurationMs = 780L,
-                    navTransitionDurationMs = 290
+                    splashDurationMs = 760L,
+                    navTransitionDurationMs = 280,
+                    totalRamBytes = totalRamBytes
                 )
             } else {
                 val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(memoryClassMb * 1024)
-                val targetKb = (heapKb * 0.13f).toInt()
-                val thumbCacheKb = targetKb.coerceIn(16 * 1024, 64 * 1024)
+                val targetKb = (heapKb * 0.16f).toInt()
+                val thumbCacheKb = targetKb.coerceIn(24 * 1024, 96 * 1024)
                 DevicePerformanceProfile(
                     mode = mode,
                     isLowRamDevice = isLowRamDevice,
@@ -126,19 +141,20 @@ data class DevicePerformanceProfile(
                     cpuCores = cpuCores,
                     isBudgetTier = false,
                     thumbnailCacheMaxKb = thumbCacheKb,
-                    coilMemoryCachePercent = 0.20,
-                    coilDiskCacheBytes = 64L * 1024L * 1024L,
-                    thumbnailWidthPx = 160,
-                    maxReaderPageWidthPx = 1600,
+                    coilMemoryCachePercent = 0.22,
+                    coilDiskCacheBytes = 96L * 1024L * 1024L,
+                    thumbnailWidthPx = 360,
+                    maxReaderPageWidthPx = 2400,
                     maxExportLongEdgeCapPx = Int.MAX_VALUE,
                     thumbnailBitmapConfig = Bitmap.Config.RGB_565,
                     readerBitmapConfig = Bitmap.Config.ARGB_8888,
                     useTempFileOnlyForPdfBox = false,
-                    pdfBoxMaxHeapBytes = 24L * 1024L * 1024L,
+                    pdfBoxMaxHeapBytes = 32L * 1024L * 1024L,
                     maxParallelWorkers = cpuCores.coerceIn(2, 4),
                     reducedGlassEffects = false,
                     splashDurationMs = 1050L,
-                    navTransitionDurationMs = 380
+                    navTransitionDurationMs = 380,
+                    totalRamBytes = totalRamBytes
                 )
             }
         }

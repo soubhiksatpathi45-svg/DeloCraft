@@ -29,8 +29,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.NormalizedPoint
-import com.example.ui.theme.DeloCrimson
-import com.example.ui.theme.DeloSapphire
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -88,6 +86,11 @@ fun SixDotPageCropOverlay(
         listOf("TL", "TR", "BR", "BL", "Left Edge", "Right Edge")
     }
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val loupeBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f)
+    val loupeFg = MaterialTheme.colorScheme.onSurface
 
     Box(modifier = modifier.testTag("six_dot_crop_overlay")) {
         Canvas(
@@ -222,8 +225,8 @@ fun SixDotPageCropOverlay(
                 lineTo(bl.x, bl.y)
                 close()
             }
-            drawPath(quadPath, color = DeloSapphire.copy(alpha = 0.35f), style = Stroke(width = 9f))
-            drawPath(quadPath, color = Color(0xFF7CA3FF), style = Stroke(width = 3.5f))
+            drawPath(quadPath, color = primaryColor.copy(alpha = 0.35f), style = Stroke(width = 9f))
+            drawPath(quadPath, color = tertiaryColor, style = Stroke(width = 3.5f))
 
             // Subtle alignment grid while dragging
             if (activeHandle != -1) {
@@ -260,9 +263,9 @@ fun SixDotPageCropOverlay(
                     else -> 13.5f
                 }
                 val accent = when {
-                    isActive -> DeloCrimson
-                    isCorner -> DeloSapphire
-                    else -> Color(0xFF5D8EFF)
+                    isActive -> secondaryColor
+                    isCorner -> primaryColor
+                    else -> tertiaryColor
                 }
                 drawCircle(color = accent.copy(alpha = 0.32f), radius = outerRadius + 8f, center = p)
                 drawCircle(color = accent, radius = outerRadius, center = p)
@@ -284,17 +287,17 @@ fun SixDotPageCropOverlay(
                 )
             }
             Surface(
-                color = Color(0xE6141926),
+                color = loupeBg,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
-                    .border(1.5.dp, DeloCrimson, RoundedCornerShape(14.dp))
+                    .border(1.5.dp, secondaryColor, RoundedCornerShape(14.dp))
             ) {
                 Text(
                     text = "${handleLabels[activeHandle]} • ${(pt.x * 100).toInt()}%, ${(pt.y * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
+                    color = loupeFg,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }

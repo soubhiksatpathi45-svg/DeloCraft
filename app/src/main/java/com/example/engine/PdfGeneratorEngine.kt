@@ -13,7 +13,6 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
-import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import android.graphics.Color
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
@@ -478,10 +477,7 @@ class PdfGeneratorEngine(
                         setCanPrint(true)
                         setCanModify(false)
                     }
-                    val policy = StandardProtectionPolicy(pwd, pwd, ap).apply {
-                        encryptionKeyLength = 128
-                        isPreferAES = true
-                    }
+                    val policy = SecurityCryptoEngine.createPdfProtectionPolicy(pwd, ap)
                     document.protect(policy)
                 }
 

@@ -40,7 +40,9 @@ data class PdfListRowModel(
 @Immutable
 data class PdfListSnapshot(
     val rows: List<PdfListRowModel> = emptyList(),
-    val docs: List<PdfDocument> = emptyList()
+    val docs: List<PdfDocument> = emptyList(),
+    val allRows: List<PdfListRowModel> = emptyList(),
+    val allDocs: List<PdfDocument> = emptyList()
 )
 
 private val RowDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
@@ -83,21 +85,12 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         container.pdfRepository.allPdfs.distinctUntilChanged(),
         queryCriteriaFlow
     ) { all, criteria ->
-        val base = when (criteria.selectedTab) {
-            HomeTab.ALL -> all
-            HomeTab.CREATED -> all.filter { it.isCreatedByApp }
-            HomeTab.RECENT -> all.filter { it.lastOpenedAt > 0L }
-            HomeTab.FAVORITES -> all.filter { it.isFavorite }
-        }
-        val filtered = if (criteria.searchQuery.isBlank()) {
-            base
-        } else {
-            val q = criteria.searchQuery.trim().lowercase(Locale.US)
-            base.filter { it.displayName.lowercase(Locale.US).contains(q) }
-        }
-        val sorted = applySort(filtered, criteria.sortOption, criteria.selectedTab)
+        val q = criteria.searchQuery.trim().lowercase(Locale.US)
+        fun filterByQuery(list: List<PdfDocument>): List<PdfDocument> =
+            if (q.isEmpty()) list else list.filter { it.displayName.lowercase(Locale.US).contains(q) }
+
         val dateFmt = RowDateFormatter.get()
-        val rows = sorted.map { doc ->
+        fun toRowModel(doc: PdfDocument): PdfListRowModel {
             val dateStr = dateFmt?.format(Date(doc.modifiedAt)).orEmpty()
             val sizeStr = StorageHelper.formatFileSize(doc.fileSizeBytes)
             val badge = when {
@@ -112,14 +105,30 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 doc.pageCount > 0 -> "${doc.pageCount}p"
                 else -> "Locked"
             }
-            PdfListRowModel(
+            return PdfListRowModel(
                 doc = doc,
                 metaText = "$dateStr   $sizeStr",
                 gridMetaText = "$sizeStr • $gridStatus",
                 pageBadgeText = badge
             )
         }
-        PdfListSnapshot(rows = rows, docs = sorted)
+
+        val allSorted = applySort(filterByQuery(all), criteria.sortOption, HomeTab.ALL)
+        val allRows = allSorted.map(::toRowModel)
+
+        val (tabSorted, tabRows) = if (criteria.selectedTab == HomeTab.ALL) {
+            allSorted to allRows
+        } else {
+            val base = when (criteria.selectedTab) {
+                HomeTab.CREATED -> all.filter { it.isCreatedByApp }
+                HomeTab.RECENT -> all.filter { it.lastOpenedAt > 0L }
+                HomeTab.FAVORITES -> all.filter { it.isFavorite }
+                HomeTab.ALL -> all
+            }
+            val s = applySort(filterByQuery(base), criteria.sortOption, criteria.selectedTab)
+            s to s.map(::toRowModel)
+        }
+        PdfListSnapshot(rows = tabRows, docs = tabSorted, allRows = allRows, allDocs = allSorted)
     }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)

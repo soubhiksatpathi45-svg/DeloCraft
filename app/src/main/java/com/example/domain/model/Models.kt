@@ -34,6 +34,35 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
+enum class ColorPalette(val label: String, val tagline: String) {
+    IMPERIAL_NAVY("Imperial Navy", "Midnight blue, ruby & gold"),
+    EMERALD_ATELIER("Emerald Atelier", "Forest emerald & bronze"),
+    VELVET_BURGUNDY("Velvet Burgundy", "Deep wine, indigo & rose"),
+    OBSIDIAN_GOLD("Obsidian Gold", "Carbon black & brushed gold"),
+    ARCTIC_SLATE("Arctic Slate", "Glacier cobalt & copper"),
+    ROYAL_AMETHYST("Royal Amethyst", "Plum velvet, iris & champagne"),
+    CEDAR_TERRACOTTA("Cedar Terracotta", "Warm clay, espresso & brass"),
+    MIDNIGHT_JADE("Midnight Jade", "Deep sea teal, mint & silver")
+}
+
+enum class GlassSurfaceStyle(val label: String, val description: String) {
+    FROSTED("Frosted", "Balanced translucent glass & rim"),
+    CRYSTAL("Crystal", "Sharp specular sheen & rich depth"),
+    MATTE("Matte", "Calm flat paper, ultra-low glare")
+}
+
+enum class CornerStyle(val label: String, val description: String) {
+    SHARP("Sharp", "Architectural crisp corners"),
+    SOFT("Soft", "Balanced DeloCraft curves"),
+    ROUNDED("Pill", "Expressive generous radii")
+}
+
+enum class MotionStyle(val label: String, val description: String) {
+    PRECISION("Precision", "Taut mechanical snap"),
+    FLUID("Fluid", "Weighted architectural settle"),
+    CINEMA("Cinema", "Calm gallery glide")
+}
+
 enum class PerformanceMode(val label: String, val description: String) {
     AUTO("Auto", "Matches your phone automatically"),
     BALANCED("Balanced", "Full glass look and sharper pages"),
@@ -108,16 +137,26 @@ enum class WatermarkPageScope(val label: String) {
     FIRST_PAGE_ONLY("First Page Only")
 }
 
+enum class WatermarkBgRemoveMode(val label: String, val description: String) {
+    AUTO_WHITE("White BG", "Removes white outer borders"),
+    SMART_AI("AI Cutout", "On-device ML Kit subject removal"),
+    SOLID_COLOR("Color BG", "Removes any corner/border color"),
+    NONE("Original", "Keeps original logo background")
+}
+
 @Immutable
 @Serializable
 data class PaperWatermarkConfig(
     val enabled: Boolean = false,
     val logoPath: String? = null,
+    val originalLogoPath: String? = null,
     val opacityPercent: Int = DEFAULT_OPACITY_PERCENT,
     val sizePercent: Int = DEFAULT_SIZE_PERCENT,
     val grayscaleWashout: Boolean = true,
     val placement: WatermarkPlacement = WatermarkPlacement.CENTER,
-    val pageScope: WatermarkPageScope = WatermarkPageScope.ALL_PAGES
+    val pageScope: WatermarkPageScope = WatermarkPageScope.ALL_PAGES,
+    val bgRemoveMode: WatermarkBgRemoveMode = WatermarkBgRemoveMode.AUTO_WHITE,
+    val bgTolerance: Int = DEFAULT_BG_TOLERANCE
 ) {
     val isActive: Boolean
         get() = enabled && !logoPath.isNullOrBlank()
@@ -132,7 +171,8 @@ data class PaperWatermarkConfig(
 
     fun sanitized(): PaperWatermarkConfig = copy(
         opacityPercent = opacityPercent.coerceIn(MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT),
-        sizePercent = sizePercent.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)
+        sizePercent = sizePercent.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT),
+        bgTolerance = bgTolerance.coerceIn(MIN_BG_TOLERANCE, MAX_BG_TOLERANCE)
     )
 
     companion object {
@@ -142,6 +182,9 @@ data class PaperWatermarkConfig(
         const val MIN_SIZE_PERCENT = 20
         const val MAX_SIZE_PERCENT = 70
         const val DEFAULT_SIZE_PERCENT = 40
+        const val MIN_BG_TOLERANCE = 12
+        const val MAX_BG_TOLERANCE = 72
+        const val DEFAULT_BG_TOLERANCE = 32
     }
 }
 
@@ -374,6 +417,11 @@ data class PdfPageStroke(
 @Immutable
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val colorPalette: ColorPalette = ColorPalette.IMPERIAL_NAVY,
+    val motionStyle: MotionStyle = MotionStyle.FLUID,
+    val glassSurfaceStyle: GlassSurfaceStyle = GlassSurfaceStyle.FROSTED,
+    val cornerStyle: CornerStyle = CornerStyle.SOFT,
+    val ambientGlowEnabled: Boolean = true,
     val defaultCompression: CompressionTier = CompressionTier.MEDIUM,
     val defaultPageSize: PageSizePreset = PageSizePreset.FIT_TO_IMAGE,
     val defaultMargin: PageMarginOption = PageMarginOption.NONE,

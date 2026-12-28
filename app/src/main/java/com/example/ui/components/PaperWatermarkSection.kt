@@ -32,11 +32,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PaperWatermarkConfig
+import com.example.domain.model.WatermarkBgRemoveMode
 import com.example.domain.model.WatermarkPageScope
 import com.example.domain.model.WatermarkPlacement
 import com.example.engine.PaperWatermarkEngine
@@ -105,6 +106,7 @@ fun PaperWatermarkSection(
 ) {
     val scope = rememberCoroutineScope()
     var isProcessingLogo by remember { mutableStateOf(false) }
+    var bgStatusNote by remember { mutableStateOf<String?>(null) }
     val currentConfig by rememberUpdatedState(config)
     val currentOnConfigChange by rememberUpdatedState(onConfigChange)
     val currentOnError by rememberUpdatedState(onError)
@@ -113,19 +115,63 @@ fun PaperWatermarkSection(
         if (uri == null) return
         scope.launch {
             isProcessingLogo = true
+            bgStatusNote = null
             try {
-                watermarkEngine.importLogoFromUri(uri, previousLogoPath = currentConfig.logoPath)
-                    .onSuccess { savedPath ->
+                watermarkEngine.importLogoWithMode(
+                    uri = uri,
+                    mode = currentConfig.bgRemoveMode,
+                    tolerance = currentConfig.bgTolerance,
+                    previousLogoPath = currentConfig.logoPath,
+                    previousOriginalPath = currentConfig.originalLogoPath
+                )
+                    .onSuccess { res ->
+                        bgStatusNote = res.statusNote
                         currentOnConfigChange(
                             currentConfig.copy(
                                 enabled = true,
-                                logoPath = savedPath
+                                logoPath = res.processedPath,
+                                originalLogoPath = res.originalPath
                             ).sanitized()
                         )
                     }
                     .onFailure { err ->
                         if (err is CancellationException) throw err
                         currentOnError(err.message ?: "Could not load that logo image.")
+                    }
+            } finally {
+                isProcessingLogo = false
+            }
+        }
+    }
+
+    fun applyBgRemovalMode(mode: WatermarkBgRemoveMode, tolerance: Int = currentConfig.bgTolerance) {
+        val updated = currentConfig.copy(bgRemoveMode = mode, bgTolerance = tolerance).sanitized()
+        currentOnConfigChange(updated)
+        if (updated.logoPath.isNullOrBlank()) return
+        scope.launch {
+            isProcessingLogo = true
+            bgStatusNote = null
+            try {
+                watermarkEngine.reprocessExistingLogo(
+                    originalPath = updated.originalLogoPath,
+                    fallbackCurrentPath = updated.logoPath,
+                    mode = mode,
+                    tolerance = tolerance
+                )
+                    .onSuccess { res ->
+                        bgStatusNote = res.statusNote
+                        currentOnConfigChange(
+                            currentConfig.copy(
+                                logoPath = res.processedPath,
+                                originalLogoPath = res.originalPath,
+                                bgRemoveMode = mode,
+                                bgTolerance = tolerance
+                            ).sanitized()
+                        )
+                    }
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        currentOnError(err.message ?: "Could not remove background from logo.")
                     }
             } finally {
                 isProcessingLogo = false
@@ -242,8 +288,8 @@ fun PaperWatermarkSection(
                     .testTag("watermark_upload_logo_button")
             ) {
                 if (isProcessingLogo) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                    DeloOrbitalSpinner(
+                        size = 18.dp,
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
@@ -261,9 +307,12 @@ fun PaperWatermarkSection(
             OutlinedButton(
                 onClick = {
                     val oldPath = config.logoPath
-                    onConfigChange(config.copy(enabled = false, logoPath = null))
+                    val oldOrigPath = config.originalLogoPath
+                    bgStatusNote = null
+                    onConfigChange(config.copy(enabled = false, logoPath = null, originalLogoPath = null))
                     scope.launch(Dispatchers.IO) {
                         watermarkEngine.deleteLogoFile(oldPath)
+                        watermarkEngine.deleteLogoFile(oldOrigPath)
                     }
                 },
                 enabled = hasLogo && !isProcessingLogo,
@@ -279,6 +328,134 @@ fun PaperWatermarkSection(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Remove Logo")
+            }
+        }
+
+        // Background Remover (Free On-Device ML Kit AI + Smart Multi-Color Cutout)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoFixHigh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Background Remover",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = bgStatusNote ?: config.bgRemoveMode.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (bgStatusNote != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WatermarkBgRemoveMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = config.bgRemoveMode == mode,
+                            enabled = !isProcessingLogo,
+                            onClick = { applyBgRemovalMode(mode) },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.testTag("watermark_bg_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = config.bgRemoveMode == WatermarkBgRemoveMode.SOLID_COLOR ||
+                        config.bgRemoveMode == WatermarkBgRemoveMode.SMART_AI
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Cutout Tolerance",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${config.bgTolerance}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = config.bgTolerance.toFloat(),
+                            enabled = !isProcessingLogo,
+                            onValueChange = { v ->
+                                onConfigChange(config.copy(bgTolerance = v.roundToInt()).sanitized())
+                            },
+                            onValueChangeFinished = {
+                                if (hasLogo) {
+                                    applyBgRemovalMode(config.bgRemoveMode, config.bgTolerance)
+                                }
+                            },
+                            valueRange = PaperWatermarkConfig.MIN_BG_TOLERANCE.toFloat()..
+                                PaperWatermarkConfig.MAX_BG_TOLERANCE.toFloat(),
+                            modifier = Modifier.testTag("watermark_bg_tolerance_slider")
+                        )
+                    }
+                }
+
+                if (hasLogo) {
+                    OutlinedButton(
+                        enabled = !isProcessingLogo,
+                        onClick = { applyBgRemovalMode(WatermarkBgRemoveMode.SMART_AI) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("watermark_ai_remove_bg_button")
+                    ) {
+                        if (isProcessingLogo) {
+                            DeloOrbitalSpinner(
+                                size = 18.dp,
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Removing background…")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoFixHigh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Run AI Background Cutout")
+                        }
+                    }
+                }
             }
         }
 
@@ -666,14 +843,7 @@ fun A4WatermarkPreviewBox(
         }
 
         if (isProcessing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.White.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-            }
+            DeloBgRemovalScanner(modifier = Modifier.fillMaxSize())
         }
     }
 }

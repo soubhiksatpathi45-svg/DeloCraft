@@ -57,8 +57,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.example.ui.components.DeloFolioLoader
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,8 +117,9 @@ import com.example.domain.model.TargetDpiOption
 import com.example.ui.components.SixDotPageCropOverlay
 import com.example.ui.components.computeFittedImageRect
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.DeloSapphire
 import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloMotionProfile
+import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -256,11 +257,13 @@ fun ImageEditorScreen(
     }
 
     val isDark = LocalDeloDarkTheme.current
-    val canvasBg = if (isDark) Color(0xFF0A0D16) else Color(0xFFE4E8F1)
-    val barBg = if (isDark) Color(0xFF141826) else Color.White
-    val barFg = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val barMuted = if (isDark) Color(0xFF9EAAC4) else MaterialTheme.colorScheme.onSurfaceVariant
-    val primaryIndigo = MaterialTheme.colorScheme.primary
+    val palette = LocalDeloPalette.current
+    val scheme = MaterialTheme.colorScheme
+    val canvasBg = if (isDark) palette.darkBgMid else scheme.background
+    val barBg = palette.cardFill(isDark)
+    val barFg = scheme.onSurface
+    val barMuted = scheme.onSurfaceVariant
+    val primaryIndigo = scheme.primary
 
     // Small thumbnail bitmap of current page for live filter strip previews
     var stripBaseThumb by remember(currentImage.id) { mutableStateOf<Bitmap?>(null) }
@@ -465,7 +468,7 @@ fun ImageEditorScreen(
                     ) {
                         val bmp = displayBmp
                         if (bmp == null || bmp.isRecycled) {
-                            CircularProgressIndicator(color = DeloSapphire)
+                            DeloFolioLoader(size = 64.dp, label = "Preparing image…")
                         } else {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -479,6 +482,7 @@ fun ImageEditorScreen(
                                         bitmap = editorImage,
                                         contentDescription = pageImg.displayName,
                                         colorFilter = pageColorFilter,
+                                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .graphicsLayer {
@@ -619,13 +623,10 @@ fun ImageEditorScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                 ) {
+                    val motion = LocalDeloMotionProfile.current
                     AnimatedContent(
                         targetState = mode,
-                        transitionSpec = {
-                            (fadeIn(tween(260, easing = DeloMotion.SilkEase)) +
-                                slideInVertically(tween(280, easing = DeloMotion.SilkEase)) { it / 8 }) togetherWith
-                                fadeOut(tween(180, easing = DeloMotion.AppleEase))
-                        },
+                        transitionSpec = { DeloMotion.fadeThroughSpec(motion) },
                         label = "editor_bottom_mode"
                     ) { activeMode ->
                         when (activeMode) {
@@ -659,7 +660,7 @@ fun ImageEditorScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(66.dp)
-                                                        .background(if (isDark) Color(0xFF1F2538) else Color(0xFFEEF1F7)),
+                                                        .background(scheme.surfaceVariant),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     val thumb = stripBaseThumb
@@ -671,6 +672,7 @@ fun ImageEditorScreen(
                                                             bitmap = thumbImage,
                                                             contentDescription = filter.label,
                                                             colorFilter = filterMatrix,
+                                                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()
                                                         )
@@ -681,15 +683,14 @@ fun ImageEditorScreen(
                                                         .fillMaxWidth()
                                                         .background(
                                                             if (selected) primaryIndigo
-                                                            else if (isDark) Color(0xFF23293D)
-                                                            else Color(0xFFE7ECF5)
+                                                            else scheme.surfaceContainerHigh
                                                         )
                                                         .padding(vertical = 4.dp),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
                                                         text = filter.label,
-                                                        color = if (selected) Color.White else barFg,
+                                                        color = if (selected) scheme.onPrimary else barFg,
                                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                         maxLines = 1,
@@ -925,14 +926,14 @@ fun ImageEditorScreen(
                                             ) {
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = if (active) primaryIndigo else if (isDark) Color(0xFF23293D) else Color(0xFFEEF2F8),
+                                                    color = if (active) primaryIndigo else scheme.surfaceVariant,
                                                     modifier = Modifier.size(40.dp)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             imageVector = channel.icon,
                                                             contentDescription = channel.label,
-                                                            tint = if (active) Color.White else barFg,
+                                                            tint = if (active) scheme.onPrimary else barFg,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     }
@@ -1168,7 +1169,7 @@ private fun ExtraToolStripTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(66.dp)
-                .background(if (isDark) Color(0xFF1E2438) else Color(0xFFF2F5FB)),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = label, tint = fgColor, modifier = Modifier.size(26.dp))
@@ -1176,7 +1177,7 @@ private fun ExtraToolStripTile(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (isDark) Color(0xFF23293D) else Color(0xFFE7ECF5))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {

@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +56,8 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloMotionProfile
 
 private val ConvertTools = listOf(
     DeloToolId.IMAGE_TO_PDF,
@@ -64,6 +70,7 @@ private val ConvertTools = listOf(
 
 private val PopularTools = listOf(
     DeloToolId.SMART_SCAN,
+    DeloToolId.OCR_TEXT,
     DeloToolId.SCAN_ID_CARD,
     DeloToolId.IMPORT_PDF,
     DeloToolId.PRINT_PDF
@@ -233,13 +240,14 @@ private fun ToolGridRow(
     onEntrancePlayed: () -> Unit,
     onSelect: (DeloToolId) -> Unit
 ) {
+    val motion = LocalDeloMotionProfile.current
     val reveal = remember { Animatable(if (playEntrance) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (playEntrance && reveal.value < 1f) {
             onEntrancePlayed()
             reveal.animateTo(
                 targetValue = 1f,
-                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.56f, stiffness = 340f)
+                animationSpec = motion.liquidSpring()
             )
         }
     }
@@ -247,12 +255,13 @@ private fun ToolGridRow(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
-                val v = reveal.value
-                alpha = v.coerceIn(0f, 1f)
-                val s = 0.90f + 0.10f * v.coerceIn(0f, 1.15f)
+                val v = reveal.value.coerceIn(0f, 1f)
+                val eased = v * v * (3f - 2f * v)
+                alpha = eased
+                val s = 0.95f + 0.05f * eased
                 scaleX = s
                 scaleY = s
-                translationY = (1f - v.coerceIn(0f, 1.15f)) * 16f * density
+                translationY = (1f - eased) * 10f * density
             },
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -277,6 +286,8 @@ private fun LiquidGlassToolTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalDeloDarkTheme.current
+    val scheme = MaterialTheme.colorScheme
     LiquidGlassCard(
         modifier = modifier
             .aspectRatio(1f)
@@ -291,13 +302,36 @@ private fun LiquidGlassToolTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            ToolArtworkIcon(toolId = tool, size = 34.dp)
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .background(
+                        color = if (isDark) {
+                            scheme.surfaceVariant.copy(alpha = 0.65f)
+                        } else {
+                            scheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        shape = CircleShape
+                    )
+                    .border(
+                        width = 0.5.dp,
+                        color = if (isDark) {
+                            Color.White.copy(alpha = 0.08f)
+                        } else {
+                            scheme.outlineVariant.copy(alpha = 0.75f)
+                        },
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                ToolArtworkIcon(toolId = tool, size = 28.dp)
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = tool.title,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = scheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis

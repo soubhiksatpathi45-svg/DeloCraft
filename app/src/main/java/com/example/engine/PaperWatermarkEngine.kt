@@ -13,7 +13,11 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.example.data.local.StorageHelper
 import com.example.domain.model.PaperWatermarkConfig
+import com.example.domain.model.WatermarkBgRemoveMode
 import com.example.domain.model.WatermarkPlacement
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -23,12 +27,15 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * 100% offline logo processing & PDF watermark layer renderer.
@@ -63,7 +70,28 @@ class PaperWatermarkEngine(
     private var cachedPreviewBitmap: Bitmap? = null
     private val previewLock = Any()
 
+    data class LogoProcessResult(
+        val processedPath: String,
+        val originalPath: String,
+        val statusNote: String? = null
+    )
+
     suspend fun importLogoFromUri(uri: Uri, previousLogoPath: String? = null): Result<String> =
+        importLogoWithMode(
+            uri = uri,
+            mode = WatermarkBgRemoveMode.AUTO_WHITE,
+            tolerance = PaperWatermarkConfig.DEFAULT_BG_TOLERANCE,
+            previousLogoPath = previousLogoPath,
+            previousOriginalPath = null
+        ).map { it.processedPath }
+
+    suspend fun importLogoWithMode(
+        uri: Uri,
+        mode: WatermarkBgRemoveMode,
+        tolerance: Int,
+        previousLogoPath: String? = null,
+        previousOriginalPath: String? = null
+    ): Result<LogoProcessResult> =
         withContext(Dispatchers.IO) {
             runCatchingCancellable {
                 val tempInput = copyUriToTempFile(uri)
@@ -74,48 +102,205 @@ class PaperWatermarkEngine(
                     val decoded = decodeUniversalFile(tempInput, MAX_STORED_LOGO_EDGE_PX)
                         ?: error("Unable to decode the selected image. Please try another image file.")
 
-                    val cleaned = try {
-                        removeWhiteBackgroundAndTrim(decoded)
+                    val ts = System.currentTimeMillis()
+                    val dir = storageHelper.watermarkDir
+                    val origFile = File(dir, "wm_orig_$ts.png")
+                    val finalFile = File(dir, "wm_logo_$ts.png")
+                    var note: String? = null
+
+                    try {
+                        saveBitmapAtomicPng(decoded, origFile)
+                        val (cleaned, processNote) = processBitmapForMode(decoded, mode, tolerance)
+                        note = processNote
+                        try {
+                            saveBitmapAtomicPng(cleaned, finalFile)
+                        } finally {
+                            if (cleaned !== decoded && !cleaned.isRecycled) cleaned.recycle()
+                        }
                     } finally {
                         if (!decoded.isRecycled) decoded.recycle()
                     }
 
-                    val dir = storageHelper.watermarkDir
-                    val destName = "wm_logo_${System.currentTimeMillis()}.png"
-                    val tmpFile = File(dir, "$destName.tmp")
-                    val finalFile = File(dir, destName)
-                    try {
-                        FileOutputStream(tmpFile, false).use { out ->
-                            if (!cleaned.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                error("Failed to save processed logo PNG.")
-                            }
-                            out.flush()
-                        }
-                        if (!tmpFile.renameTo(finalFile)) {
-                            tmpFile.copyTo(finalFile, overwrite = true)
-                            tmpFile.delete()
-                        }
-                    } finally {
-                        if (!cleaned.isRecycled) cleaned.recycle()
-                        if (tmpFile.exists()) tmpFile.delete()
-                    }
-
-                    // Clean up older logo files inside watermarkDir so storage stays tidy
+                    // Keep only the active processed & original logo files inside watermarkDir
                     dir.listFiles()?.forEach { file ->
-                        if (file.isFile && file.absolutePath != finalFile.absolutePath) {
+                        if (file.isFile &&
+                            file.absolutePath != finalFile.absolutePath &&
+                            file.absolutePath != origFile.absolutePath
+                        ) {
                             runCatching { file.delete() }
                         }
                     }
-                    if (previousLogoPath != null && previousLogoPath != finalFile.absolutePath) {
+                    if (previousLogoPath != null &&
+                        previousLogoPath != finalFile.absolutePath &&
+                        previousLogoPath != origFile.absolutePath
+                    ) {
                         deleteLogoFile(previousLogoPath)
                     }
+                    if (previousOriginalPath != null &&
+                        previousOriginalPath != origFile.absolutePath &&
+                        previousOriginalPath != finalFile.absolutePath
+                    ) {
+                        deleteLogoFile(previousOriginalPath)
+                    }
                     clearPreviewCache()
-                    finalFile.absolutePath
+                    LogoProcessResult(
+                        processedPath = finalFile.absolutePath,
+                        originalPath = origFile.absolutePath,
+                        statusNote = note
+                    )
                 } finally {
                     runCatching { tempInput.delete() }
                 }
             }
         }
+
+    /**
+     * Re-applies background removal mode/tolerance non-destructively from the saved original logo.
+     */
+    suspend fun reprocessExistingLogo(
+        originalPath: String?,
+        fallbackCurrentPath: String?,
+        mode: WatermarkBgRemoveMode,
+        tolerance: Int
+    ): Result<LogoProcessResult> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val sourcePath = listOfNotNull(originalPath, fallbackCurrentPath)
+                .firstOrNull { isLogoFileReadable(it) }
+                ?: error("Original logo file is unavailable — please upload your logo again.")
+
+            val sourceFile = File(sourcePath)
+            val decoded = decodeUniversalFile(sourceFile, MAX_STORED_LOGO_EDGE_PX)
+                ?: error("Unable to read the saved logo image.")
+
+            val ts = System.currentTimeMillis()
+            val dir = storageHelper.watermarkDir
+            val keptOriginalFile = if (originalPath != null && isLogoFileReadable(originalPath)) {
+                File(originalPath)
+            } else {
+                File(dir, "wm_orig_$ts.png").also { saveBitmapAtomicPng(decoded, it) }
+            }
+            val finalFile = File(dir, "wm_logo_$ts.png")
+            var note: String? = null
+
+            try {
+                val (cleaned, processNote) = processBitmapForMode(decoded, mode, tolerance)
+                note = processNote
+                try {
+                    saveBitmapAtomicPng(cleaned, finalFile)
+                } finally {
+                    if (cleaned !== decoded && !cleaned.isRecycled) cleaned.recycle()
+                }
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.absolutePath != finalFile.absolutePath &&
+                    file.absolutePath != keptOriginalFile.canonicalPath &&
+                    file.absolutePath != keptOriginalFile.absolutePath
+                ) {
+                    runCatching { file.delete() }
+                }
+            }
+            clearPreviewCache()
+            LogoProcessResult(
+                processedPath = finalFile.absolutePath,
+                originalPath = keptOriginalFile.absolutePath,
+                statusNote = note
+            )
+        }
+    }
+
+    private suspend fun processBitmapForMode(
+        source: Bitmap,
+        mode: WatermarkBgRemoveMode,
+        tolerance: Int
+    ): Pair<Bitmap, String?> {
+        return when (mode) {
+            WatermarkBgRemoveMode.NONE -> {
+                val copy = source.copy(Bitmap.Config.ARGB_8888, false) ?: source
+                trimTransparentBorders(copy) to "Original background restored"
+            }
+
+            WatermarkBgRemoveMode.AUTO_WHITE -> {
+                removeWhiteBackgroundAndTrim(source) to "Outer white background removed"
+            }
+
+            WatermarkBgRemoveMode.SOLID_COLOR -> {
+                removeSmartColorBackgroundAndTrim(source, tolerance) to "Background color removed (tolerance $tolerance)"
+            }
+
+            WatermarkBgRemoveMode.SMART_AI -> {
+                val aiCutout = runMlKitSubjectSegmentation(source)
+                if (aiCutout != null) {
+                    val trimmed = trimTransparentBorders(aiCutout)
+                    val before = max(1, source.width * source.height)
+                    val kept = countVisiblePixelsBitmap(trimmed)
+                    if (kept >= max(1, (before * 0.015f).roundToInt())) {
+                        return trimmed to "Background removed on-device with AI Cutout"
+                    }
+                    if (!trimmed.isRecycled) trimmed.recycle()
+                }
+                val fallback = removeSmartColorBackgroundAndTrim(source, tolerance)
+                fallback to "AI model unavailable offline — used Smart Color cutout"
+            }
+        }
+    }
+
+    private suspend fun runMlKitSubjectSegmentation(source: Bitmap): Bitmap? {
+        return try {
+            val software = ensureSoftwareArgb8888(source)
+            val recycleSoftware = software !== source
+            try {
+                suspendCancellableCoroutine<Bitmap?> { cont ->
+                    val options = SubjectSegmenterOptions.Builder()
+                        .enableForegroundBitmap()
+                        .build()
+                    val segmenter = SubjectSegmentation.getClient(options)
+                    cont.invokeOnCancellation { runCatching { segmenter.close() } }
+                    val image = InputImage.fromBitmap(software, 0)
+                    segmenter.process(image)
+                        .addOnSuccessListener { result ->
+                            val fg = result.foregroundBitmap
+                            val copy = fg?.let { ensureSoftwareArgb8888(it).copy(Bitmap.Config.ARGB_8888, false) }
+                            runCatching { segmenter.close() }
+                            if (cont.isActive) cont.resume(copy)
+                        }
+                        .addOnFailureListener {
+                            runCatching { segmenter.close() }
+                            if (cont.isActive) cont.resume(null)
+                        }
+                }
+            } finally {
+                if (recycleSoftware && !software.isRecycled) software.recycle()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun saveBitmapAtomicPng(bitmap: Bitmap, finalFile: File) {
+        val dir = finalFile.parentFile ?: error("Missing watermark directory.")
+        if (!dir.exists()) dir.mkdirs()
+        val tmpFile = File(dir, "${finalFile.name}.tmp")
+        try {
+            FileOutputStream(tmpFile, false).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    error("Failed to save processed logo PNG.")
+                }
+                out.flush()
+            }
+            if (!tmpFile.renameTo(finalFile)) {
+                tmpFile.copyTo(finalFile, overwrite = true)
+                tmpFile.delete()
+            }
+        } finally {
+            if (tmpFile.exists()) tmpFile.delete()
+        }
+    }
 
     fun isLogoFileReadable(logoPath: String?): Boolean {
         val path = logoPath?.takeIf { it.isNotBlank() } ?: return false
@@ -691,46 +876,207 @@ class PaperWatermarkEngine(
 
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             out.setPixels(workingPixels, 0, w, 0, 0, w, h)
-
-            // Auto-trim empty transparent borders so the size slider maps to the visible logo shape
-            var minX = w
-            var minY = h
-            var maxX = -1
-            var maxY = -1
-            for (y in 0 until h) {
-                val rowOffset = y * w
-                for (x in 0 until w) {
-                    if (Color.alpha(workingPixels[rowOffset + x]) > 10) {
-                        if (x < minX) minX = x
-                        if (x > maxX) maxX = x
-                        if (y < minY) minY = y
-                        if (y > maxY) maxY = y
-                    }
-                }
-            }
-
-            if (maxX < minX || maxY < minY) {
-                return out
-            }
-
-            val contentW = maxX - minX + 1
-            val contentH = maxY - minY + 1
-            val pad = (max(contentW, contentH) * 0.02f).roundToInt().coerceAtLeast(2)
-            val cropLeft = (minX - pad).coerceAtLeast(0)
-            val cropTop = (minY - pad).coerceAtLeast(0)
-            val cropRight = (maxX + pad + 1).coerceAtMost(w)
-            val cropBottom = (maxY + pad + 1).coerceAtMost(h)
-            val cropW = (cropRight - cropLeft).coerceAtLeast(1)
-            val cropH = (cropBottom - cropTop).coerceAtLeast(1)
-
-            if (cropW == w && cropH == h) return out
-
-            val trimmed = Bitmap.createBitmap(out, cropLeft, cropTop, cropW, cropH)
-            if (trimmed !== out && !out.isRecycled) out.recycle()
-            return trimmed
+            return trimTransparentBorders(out)
         } finally {
             if (shouldRecycleSoftware && !software.isRecycled) software.recycle()
         }
+    }
+
+    /**
+     * Multi-color border-connected background remover. Automatically samples the dominant
+     * perimeter color(s) (white, black, blue, green, gray, cream, etc.) and strips matching
+     * outer regions with smooth anti-aliased feathering so logos, stamps, and colored badges
+     * export cleanly with transparent borders.
+     */
+    fun removeSmartColorBackgroundAndTrim(
+        source: Bitmap,
+        tolerance: Int = PaperWatermarkConfig.DEFAULT_BG_TOLERANCE
+    ): Bitmap {
+        val software = ensureSoftwareArgb8888(source)
+        val shouldRecycleSoftware = software !== source
+        try {
+            val w = software.width
+            val h = software.height
+            if (w <= 0 || h <= 0) return software.copy(Bitmap.Config.ARGB_8888, false)
+
+            val originalPixels = IntArray(w * h)
+            software.getPixels(originalPixels, 0, w, 0, 0, w, h)
+            val workingPixels = originalPixels.copyOf()
+
+            if (!hasTransparentPerimeter(workingPixels, w, h)) {
+                val seedColor = sampleDominantBorderColor(workingPixels, w, h)
+                val hardDist = tolerance.coerceIn(
+                    PaperWatermarkConfig.MIN_BG_TOLERANCE,
+                    PaperWatermarkConfig.MAX_BG_TOLERANCE
+                ).toFloat() * 1.35f
+                val softDist = hardDist * 1.65f
+                val beforeVisible = countVisiblePixels(originalPixels)
+                stripBorderConnectedColor(workingPixels, w, h, seedColor, hardDist, softDist)
+                val afterVisible = countVisiblePixels(workingPixels)
+                val minKeep = max(1, (beforeVisible * 0.02f).roundToInt())
+                if (beforeVisible > 0 && afterVisible < minKeep) {
+                    System.arraycopy(originalPixels, 0, workingPixels, 0, originalPixels.size)
+                }
+            }
+
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(workingPixels, 0, w, 0, 0, w, h)
+            return trimTransparentBorders(out)
+        } finally {
+            if (shouldRecycleSoftware && !software.isRecycled) software.recycle()
+        }
+    }
+
+    private fun sampleDominantBorderColor(pixels: IntArray, w: Int, h: Int): Int {
+        val corners = listOf(
+            pixels[0],
+            pixels[w - 1],
+            pixels[(h - 1) * w],
+            pixels[(h - 1) * w + (w - 1)]
+        )
+        var bestColor = corners[0]
+        var bestScore = -1
+        for (candidate in corners) {
+            var score = 0
+            val cr = Color.red(candidate)
+            val cg = Color.green(candidate)
+            val cb = Color.blue(candidate)
+            // Count how many border pixels roughly match this corner color
+            val stepX = max(1, w / 24)
+            val stepY = max(1, h / 24)
+            var x = 0
+            while (x < w) {
+                if (colorDist(pixels[x], cr, cg, cb) < 42f) score++
+                if (h > 1 && colorDist(pixels[(h - 1) * w + x], cr, cg, cb) < 42f) score++
+                x += stepX
+            }
+            var y = 0
+            while (y < h) {
+                if (colorDist(pixels[y * w], cr, cg, cb) < 42f) score++
+                if (w > 1 && colorDist(pixels[y * w + (w - 1)], cr, cg, cb) < 42f) score++
+                y += stepY
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestColor = candidate
+            }
+        }
+        return bestColor
+    }
+
+    private fun colorDist(color: Int, refR: Int, refG: Int, refB: Int): Float {
+        val dr = (Color.red(color) - refR).toFloat()
+        val dg = (Color.green(color) - refG).toFloat()
+        val db = (Color.blue(color) - refB).toFloat()
+        // Weighted perceptual RGB distance
+        return sqrt(0.30f * dr * dr + 0.59f * dg * dg + 0.11f * db * db)
+    }
+
+    private fun stripBorderConnectedColor(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        seedColor: Int,
+        hardDist: Float,
+        softDist: Float
+    ) {
+        val refR = Color.red(seedColor)
+        val refG = Color.green(seedColor)
+        val refB = Color.blue(seedColor)
+        val total = w * h
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+
+        fun enqueueIfCandidate(idx: Int) {
+            if (visited[idx]) return
+            val c = pixels[idx]
+            val a = Color.alpha(c)
+            if (a == 0 || colorDist(c, refR, refG, refB) <= softDist) {
+                visited[idx] = true
+                queue[tail++] = idx
+            }
+        }
+
+        for (x in 0 until w) {
+            enqueueIfCandidate(x)
+            if (h > 1) enqueueIfCandidate((h - 1) * w + x)
+        }
+        for (y in 1 until h - 1) {
+            enqueueIfCandidate(y * w)
+            if (w > 1) enqueueIfCandidate(y * w + (w - 1))
+        }
+
+        val range = (softDist - hardDist).coerceAtLeast(1f)
+        while (head < tail) {
+            val idx = queue[head++]
+            val x = idx % w
+            val y = idx / w
+            val c = pixels[idx]
+            val a = Color.alpha(c)
+            if (a != 0) {
+                val d = colorDist(c, refR, refG, refB)
+                if (d <= hardDist) {
+                    pixels[idx] = Color.TRANSPARENT
+                } else {
+                    val keepRatio = ((d - hardDist) / range).coerceIn(0f, 1f)
+                    val newA = (a * keepRatio).roundToInt().coerceIn(0, 255)
+                    pixels[idx] = if (newA <= 4) {
+                        Color.TRANSPARENT
+                    } else {
+                        Color.argb(newA, Color.red(c), Color.green(c), Color.blue(c))
+                    }
+                }
+            }
+            if (x > 0) enqueueIfCandidate(idx - 1)
+            if (x < w - 1) enqueueIfCandidate(idx + 1)
+            if (y > 0) enqueueIfCandidate(idx - w)
+            if (y < h - 1) enqueueIfCandidate(idx + w)
+        }
+    }
+
+    private fun trimTransparentBorders(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return source
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                if (Color.alpha(pixels[rowOffset + x]) > 10) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return source
+        val contentW = maxX - minX + 1
+        val contentH = maxY - minY + 1
+        val pad = (max(contentW, contentH) * 0.02f).roundToInt().coerceAtLeast(2)
+        val cropLeft = (minX - pad).coerceAtLeast(0)
+        val cropTop = (minY - pad).coerceAtLeast(0)
+        val cropRight = (maxX + pad + 1).coerceAtMost(w)
+        val cropBottom = (maxY + pad + 1).coerceAtMost(h)
+        val cropW = (cropRight - cropLeft).coerceAtLeast(1)
+        val cropH = (cropBottom - cropTop).coerceAtLeast(1)
+        if (cropW == w && cropH == h) return source
+        val trimmed = Bitmap.createBitmap(source, cropLeft, cropTop, cropW, cropH)
+        if (trimmed !== source && !source.isRecycled) source.recycle()
+        return trimmed
+    }
+
+    private fun countVisiblePixelsBitmap(bitmap: Bitmap): Int {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        return countVisiblePixels(pixels)
     }
 
     private fun stripBorderConnectedWhite(pixels: IntArray, w: Int, h: Int) {

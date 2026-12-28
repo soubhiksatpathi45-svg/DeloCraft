@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -68,14 +69,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import com.example.ui.components.DeloOrbitalSpinner
+import com.example.ui.components.DeloShimmerBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -139,11 +140,13 @@ import com.example.engine.PdfEditorEngine
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.components.PdfOcrToolView
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.DeloSapphireInk
 import com.example.ui.theme.DeloSuccess
+import com.example.ui.theme.LocalDeloMotionProfile
+import com.example.ui.theme.LocalDeloPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,7 +163,8 @@ enum class PdfToolCategory(val label: String, val icon: ImageVector) {
     MERGE("Merge", Icons.Filled.MergeType),
     SPLIT("Split", Icons.Filled.CallSplit),
     TO_IMAGES("To Images", Icons.Filled.Image),
-    PAGES_PER_SHEET("Pages / Sheet", Icons.Filled.GridView)
+    PAGES_PER_SHEET("Pages / Sheet", Icons.Filled.GridView),
+    OCR_TEXT("OCR Text", Icons.Filled.TextSnippet)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -268,16 +272,10 @@ fun PdfToolsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = adaptive.overscanHorizontalPadding)
                     ) {
+                        val motion = LocalDeloMotionProfile.current
                         AnimatedContent(
                             targetState = activeTool,
-                            transitionSpec = {
-                                (fadeIn(tween(300, easing = DeloMotion.SilkEase)) +
-                                    scaleIn(initialScale = 0.978f, animationSpec = tween(320, easing = DeloMotion.SilkEase)))
-                                    .togetherWith(
-                                        fadeOut(tween(220, easing = DeloMotion.AppleEase)) +
-                                            scaleOut(targetScale = 0.982f, animationSpec = tween(240, easing = DeloMotion.AppleEase))
-                                    )
-                            },
+                            transitionSpec = { DeloMotion.viewToggleSpec(motion) },
                             label = "pdf_tool_tab_transition"
                         ) { tool ->
                             when (tool) {
@@ -360,7 +358,7 @@ fun PdfToolsScreen(
                                                 selectedDoc = reg
                                             }
                                             snackbarHostState.showSnackbar(
-                                                if (res.isPasswordProtected) "PDF locked with AES password" else "PDF unlocked"
+                                                if (res.isPasswordProtected) "PDF locked with AES-256 password" else "PDF unlocked"
                                             )
                                         }
                                     },
@@ -441,6 +439,25 @@ fun PdfToolsScreen(
                                         }
                                     },
                                     onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.OCR_TEXT -> PdfOcrToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    onPickDoc = { showDocPicker = true },
+                                    onProcessing = { isProcessing = it },
+                                    onSavedTextPdf = { res ->
+                                        scope.launch {
+                                            val reg = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, false
+                                            )
+                                            snackbarHostState.showSnackbar("Saved searchable PDF: ${reg.displayName}")
+                                            onOpenReader(reg.id)
+                                        }
+                                    },
+                                    onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                                 )
                             }
                         }
@@ -819,7 +836,7 @@ private fun CompressToolView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isProcessing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White)
+                    DeloOrbitalSpinner(size = 18.dp, strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Compressing…")
                 } else {
@@ -1003,7 +1020,7 @@ private fun MergeToolView(
                             Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(8.dp)) {
                                 Text(
                                     text = "#${order + 1}",
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
@@ -1510,8 +1527,9 @@ private fun PagesPerSheetToolView(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
-                LinearProgressIndicator(
-                    progress = { smoothProgress },
+                DeloShimmerBar(
+                    progress = smoothProgress,
+                    height = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1534,7 +1552,7 @@ private fun PagesPerSheetToolView(
                 .testTag("nup_apply_button")
         ) {
             if (isProcessing) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                DeloOrbitalSpinner(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Creating Sheets…")
             } else {
@@ -1662,6 +1680,7 @@ private fun PagesPerSheetToolPreview(
                 modifier = Modifier.size(width = 88.dp, height = 94.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val paperAccent = LocalDeloPalette.current.lightScheme.primary
                 Box(
                     modifier = Modifier
                         .then(
@@ -1683,7 +1702,7 @@ private fun PagesPerSheetToolPreview(
 
                         if (mPx > 1f) {
                             drawRect(
-                                color = DeloSapphireInk.copy(alpha = 0.48f),
+                                color = paperAccent.copy(alpha = 0.48f),
                                 topLeft = Offset(mPx, mPx),
                                 size = Size(availW, availH),
                                 style = Stroke(
@@ -1706,7 +1725,7 @@ private fun PagesPerSheetToolPreview(
                             val top = mPx + row * (cellH + gapPx)
 
                             drawRoundRect(
-                                color = DeloSapphireInk.copy(alpha = 0.16f),
+                                color = paperAccent.copy(alpha = 0.16f),
                                 topLeft = Offset(left, top),
                                 size = Size(cellW, cellH),
                                 cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
@@ -1723,7 +1742,7 @@ private fun PagesPerSheetToolPreview(
                                 val layout = textMeasurer.measure(
                                     text = "${slot + 1}",
                                     style = TextStyle(
-                                        color = DeloSapphireInk,
+                                        color = paperAccent,
                                         fontSize = if (perSheet <= 6) 8.sp else 6.sp,
                                         fontWeight = FontWeight.Bold
                                     )

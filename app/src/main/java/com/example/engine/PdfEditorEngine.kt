@@ -3,7 +3,6 @@ package com.example.engine
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.Environment
@@ -26,7 +25,6 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
-import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
@@ -72,7 +70,7 @@ class PdfEditorEngine(
                 }
                 unlockedTemp
             } catch (t: Throwable) {
-                unlockedTemp.delete()
+                SecurityCryptoEngine.secureDelete(unlockedTemp)
                 throw t
             } finally {
                 if (storageHelper.isTempMaterializedFile(sourceTemp)) {
@@ -95,10 +93,10 @@ class PdfEditorEngine(
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF file.")
             val outTemp = storageHelper.createTempFile("annotated_", ".pdf")
+            var wasLocked = doc.isPasswordProtected
 
             try {
                 val pageCount: Int
-                val wasLocked: Boolean
                 PDDocument.load(srcFile, password ?: "", memSetting()).use { pd ->
                 wasLocked = pd.isEncrypted
                 if (pd.isEncrypted) {
@@ -220,7 +218,7 @@ class PdfEditorEngine(
 
                         // 3. Burn signature images
                         for (sig in pageSigs) {
-                            val bmp = BitmapFactory.decodeFile(sig.imagePath) ?: continue
+                            val bmp = SecurityCryptoEngine.decodeProtectedBitmap(sig.imagePath) ?: continue
                             val pdImg = try {
                                 LosslessFactory.createFromImage(pd, bmp)
                             } finally {
@@ -244,10 +242,7 @@ class PdfEditorEngine(
 
                 if (wasLocked && !password.isNullOrEmpty()) {
                     val ap = AccessPermission()
-                    val policy = StandardProtectionPolicy(password, password, ap).apply {
-                        encryptionKeyLength = 128
-                        isPreferAES = true
-                    }
+                    val policy = SecurityCryptoEngine.createPdfProtectionPolicy(password, ap)
                     pd.protect(policy)
                 }
 
@@ -279,7 +274,11 @@ class PdfEditorEngine(
                 }
             } finally {
                 if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
-                outTemp.delete()
+                if (wasLocked || !password.isNullOrEmpty()) {
+                    SecurityCryptoEngine.secureDelete(outTemp)
+                } else {
+                    outTemp.delete()
+                }
             }
         }
     }
@@ -406,6 +405,7 @@ class PdfEditorEngine(
             val unlocked = verifyPasswordAndMaterializeUnlocked(doc, password).getOrThrow()
             val outTemp = storageHelper.createTempFile("comp_", ".pdf")
             var pageCount = 0
+            val shouldReEncrypt = doc.isPasswordProtected && !password.isNullOrEmpty()
 
             try {
                 val profile = performanceProfileProvider()
@@ -446,6 +446,10 @@ class PdfEditorEngine(
                                     }
                                 }
                             }
+                            if (shouldReEncrypt) {
+                                val policy = SecurityCryptoEngine.createPdfProtectionPolicy(password, AccessPermission())
+                                targetDoc.protect(policy)
+                            }
                             targetDoc.save(outTemp)
                         }
                     }
@@ -461,11 +465,15 @@ class PdfEditorEngine(
                     displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
                     fileSizeBytes = size,
                     pageCount = pageCount,
-                    isPasswordProtected = false
+                    isPasswordProtected = shouldReEncrypt
                 )
             } finally {
-                unlocked.delete()
-                outTemp.delete()
+                SecurityCryptoEngine.secureDelete(unlocked)
+                if (shouldReEncrypt || !password.isNullOrEmpty()) {
+                    SecurityCryptoEngine.secureDelete(outTemp)
+                } else {
+                    outTemp.delete()
+                }
             }
         }
     }
@@ -488,10 +496,7 @@ class PdfEditorEngine(
                         pd.isAllSecurityToBeRemoved = true
                     } else {
                         val ap = AccessPermission()
-                        val policy = StandardProtectionPolicy(newPassword, newPassword, ap).apply {
-                            encryptionKeyLength = 128
-                            isPreferAES = true
-                        }
+                        val policy = SecurityCryptoEngine.createPdfProtectionPolicy(newPassword, ap)
                         pd.protect(policy)
                     }
                     pd.save(outTemp)
@@ -523,7 +528,11 @@ class PdfEditorEngine(
                 }
             } finally {
                 if (storageHelper.isTempMaterializedFile(src)) src.delete()
-                outTemp.delete()
+                if (!currentPassword.isNullOrEmpty() || !newPassword.isNullOrEmpty()) {
+                    SecurityCryptoEngine.secureDelete(outTemp)
+                } else {
+                    outTemp.delete()
+                }
             }
         }
     }
@@ -541,11 +550,13 @@ class PdfEditorEngine(
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
             val outTemp = storageHelper.createTempFile("managed_", ".pdf")
+            var reEncrypted = false
 
             try {
                 val profile = performanceProfileProvider()
                 var generatedPageCount = 0
                 PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
+                    val wasEncrypted = sourceDoc.isEncrypted
                     PDDocument(memSetting()).use { targetDoc ->
                         for (spec in pageSpecs) {
                             currentCoroutineContext().ensureActive()
@@ -585,6 +596,11 @@ class PdfEditorEngine(
                         }
                         require(targetDoc.numberOfPages > 0) { "Resulting PDF has no valid pages." }
                         generatedPageCount = targetDoc.numberOfPages
+                        if (wasEncrypted && !password.isNullOrEmpty()) {
+                            val policy = SecurityCryptoEngine.createPdfProtectionPolicy(password, AccessPermission())
+                            targetDoc.protect(policy)
+                            reEncrypted = true
+                        }
                         targetDoc.save(outTemp)
                     }
                 }
@@ -598,11 +614,15 @@ class PdfEditorEngine(
                     displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
                     fileSizeBytes = size,
                     pageCount = generatedPageCount,
-                    isPasswordProtected = false
+                    isPasswordProtected = reEncrypted
                 )
             } finally {
                 if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
-                outTemp.delete()
+                if (reEncrypted || !password.isNullOrEmpty()) {
+                    SecurityCryptoEngine.secureDelete(outTemp)
+                } else {
+                    outTemp.delete()
+                }
             }
         }
     }
@@ -617,6 +637,7 @@ class PdfEditorEngine(
             val srcFile = storageHelper.materializeToTempFile(doc.contentUri ?: doc.filePath)
                 ?: error("Unable to read PDF.")
             val outTemp = storageHelper.createTempFile("nup_", ".pdf")
+            var reEncrypted = false
 
             try {
 
@@ -627,6 +648,7 @@ class PdfEditorEngine(
 
             var outputSheetCount = 0
             PDDocument.load(srcFile, password ?: "", memSetting()).use { sourceDoc ->
+                val wasEncrypted = sourceDoc.isEncrypted
                 val totalSourcePages = sourceDoc.numberOfPages
                 require(totalSourcePages > 0) { "Selected PDF has no pages." }
 
@@ -758,6 +780,11 @@ class PdfEditorEngine(
                         }
                     }
 
+                    if (wasEncrypted && !password.isNullOrEmpty()) {
+                        val policy = SecurityCryptoEngine.createPdfProtectionPolicy(password, AccessPermission())
+                        targetDoc.protect(policy)
+                        reEncrypted = true
+                    }
                     targetDoc.save(outTemp)
                 }
             }
@@ -771,11 +798,15 @@ class PdfEditorEngine(
                     displayName = if (!path.startsWith("content://")) File(path).name else "$base.pdf",
                     fileSizeBytes = size,
                     pageCount = outputSheetCount,
-                    isPasswordProtected = false
+                    isPasswordProtected = reEncrypted
                 )
             } finally {
                 if (storageHelper.isTempMaterializedFile(srcFile)) srcFile.delete()
-                outTemp.delete()
+                if (reEncrypted || !password.isNullOrEmpty()) {
+                    SecurityCryptoEngine.secureDelete(outTemp)
+                } else {
+                    outTemp.delete()
+                }
             }
         }
     }
@@ -824,7 +855,7 @@ class PdfEditorEngine(
                 }
                 exportedCount
             } finally {
-                unlocked.delete()
+                SecurityCryptoEngine.secureDelete(unlocked)
             }
         }
     }

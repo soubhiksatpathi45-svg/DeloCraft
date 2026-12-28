@@ -43,22 +43,12 @@ import com.example.R
 import com.example.engine.IntroAudioPlayer
 import com.example.ui.components.DeloCraftBlueprintLogoAnimated
 import com.example.ui.components.rememberDeloAdaptiveLayout
+import com.example.ui.theme.DeloPaletteSpec
+import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.theme.LocalReducedGlassEffects
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-
-// Luxury obsidian-black, deep midnight navy, imperial crimson-ruby & champagne-gold finish
-private val StageAbyss = Color(0xFF02040A)
-private val StageNavyMid = Color(0xFF071024)
-private val StageNavyCore = Color(0xFF102046)
-private val RoyalNavy = Color(0xFF284EA8)
-private val DeepNavyGlow = Color(0xFF1B3578)
-private val CrimsonRuby = Color(0xFFB92B3E)
-private val DeepCrimson = Color(0xFF6E1422)
-private val ChampagneGold = Color(0xFFD1AE62)
-private val AntiqueGold = Color(0xFF9C7630)
-private val PearlIvory = Color(0xFFF4EFE4)
 
 // Exact 80-point (50ms resolution across 4.00s) normalized multi-band energy extracted
 // directly from app/src/main/res/raw/delocraft_intro.mp3 so every frame reacts to real sound.
@@ -138,14 +128,15 @@ private fun easeOutCubic(x: Float): Float {
  */
 private class CinemaStageCache(
     val width: Float,
-    val height: Float
+    val height: Float,
+    palette: DeloPaletteSpec
 ) {
     val dustX = FloatArray(DUST_COUNT)
     val dustY = FloatArray(DUST_COUNT)
     val dustRadius = FloatArray(DUST_COUNT)
     val dustPhase = FloatArray(DUST_COUNT)
     val dustRise = FloatArray(DUST_COUNT)
-    val dustKind = IntArray(DUST_COUNT) // 0=gold, 1=crimson, 2=pearl
+    val dustKind = IntArray(DUST_COUNT) // 0=gold, 1=secondary, 2=pearl
 
     val ringThin = Stroke(width = (width * 0.0032f).coerceIn(1.2f, 2.4f))
     val ringBold = Stroke(width = (width * 0.0062f).coerceIn(2.0f, 4.4f))
@@ -155,12 +146,12 @@ private class CinemaStageCache(
     val streakHalfW = width * 0.58f
     val streakHeight = (width * 0.0055f).coerceIn(1.8f, 4.2f)
 
-    // Deep abyssal navy + whisper-crimson center backlight
+    // Deep abyssal + whisper-secondary center backlight
     val centerGlowBrush = Brush.radialGradient(
         colors = listOf(
-            ChampagneGold.copy(alpha = 0.24f),
-            RoyalNavy.copy(alpha = 0.30f),
-            DeepCrimson.copy(alpha = 0.18f),
+            palette.stageMetallic.copy(alpha = 0.24f),
+            palette.stageRoyal.copy(alpha = 0.30f),
+            palette.stageDeepSecondary.copy(alpha = 0.18f),
             Color.Transparent
         ),
         center = Offset.Zero,
@@ -169,8 +160,8 @@ private class CinemaStageCache(
 
     val crimsonAuraBrush = Brush.radialGradient(
         colors = listOf(
-            CrimsonRuby.copy(alpha = 0.30f),
-            DeepCrimson.copy(alpha = 0.14f),
+            palette.stageSecondary.copy(alpha = 0.30f),
+            palette.stageDeepSecondary.copy(alpha = 0.14f),
             Color.Transparent
         ),
         center = Offset.Zero,
@@ -179,10 +170,10 @@ private class CinemaStageCache(
 
     val apexCoronaBrush = Brush.radialGradient(
         colors = listOf(
-            PearlIvory,
-            ChampagneGold.copy(alpha = 0.80f),
-            CrimsonRuby.copy(alpha = 0.34f),
-            DeepNavyGlow.copy(alpha = 0.20f),
+            palette.stagePearl,
+            palette.stageMetallic.copy(alpha = 0.80f),
+            palette.stageSecondary.copy(alpha = 0.34f),
+            palette.stageDeepGlow.copy(alpha = 0.20f),
             Color.Transparent
         ),
         center = Offset.Zero,
@@ -192,11 +183,11 @@ private class CinemaStageCache(
     val horizonVeilBrush = Brush.horizontalGradient(
         colors = listOf(
             Color.Transparent,
-            DeepNavyGlow.copy(alpha = 0.30f),
-            CrimsonRuby.copy(alpha = 0.26f),
-            ChampagneGold.copy(alpha = 0.36f),
-            CrimsonRuby.copy(alpha = 0.26f),
-            DeepNavyGlow.copy(alpha = 0.30f),
+            palette.stageDeepGlow.copy(alpha = 0.30f),
+            palette.stageSecondary.copy(alpha = 0.26f),
+            palette.stageMetallic.copy(alpha = 0.36f),
+            palette.stageSecondary.copy(alpha = 0.26f),
+            palette.stageDeepGlow.copy(alpha = 0.30f),
             Color.Transparent
         ),
         startX = 0f,
@@ -206,13 +197,13 @@ private class CinemaStageCache(
     val streakBrush = Brush.horizontalGradient(
         colors = listOf(
             Color.Transparent,
-            DeepNavyGlow.copy(alpha = 0.42f),
-            CrimsonRuby.copy(alpha = 0.68f),
-            ChampagneGold.copy(alpha = 0.92f),
-            PearlIvory,
-            ChampagneGold.copy(alpha = 0.92f),
-            CrimsonRuby.copy(alpha = 0.68f),
-            DeepNavyGlow.copy(alpha = 0.42f),
+            palette.stageDeepGlow.copy(alpha = 0.42f),
+            palette.stageSecondary.copy(alpha = 0.68f),
+            palette.stageMetallic.copy(alpha = 0.92f),
+            palette.stagePearl,
+            palette.stageMetallic.copy(alpha = 0.92f),
+            palette.stageSecondary.copy(alpha = 0.68f),
+            palette.stageDeepGlow.copy(alpha = 0.42f),
             Color.Transparent
         ),
         startX = -streakHalfW,
@@ -255,6 +246,7 @@ fun SplashScreen(
 ) {
     val context = LocalContext.current
     val reducedEffects = LocalReducedGlassEffects.current
+    val palette = LocalDeloPalette.current
     val introAudio = remember { IntroAudioPlayer() }
     val timeline = remember { mutableFloatStateOf(0f) }
 
@@ -332,22 +324,22 @@ fun SplashScreen(
         onFinished()
     }
 
-    val stageBrush = remember {
+    val stageBrush = remember(palette) {
         Brush.radialGradient(
-            colors = listOf(StageNavyCore, StageNavyMid, StageAbyss)
+            colors = listOf(palette.stageCore, palette.stageMid, palette.stageAbyss)
         )
     }
-    val accentLineBrush = remember {
+    val accentLineBrush = remember(palette) {
         Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                RoyalNavy,
-                CrimsonRuby,
-                ChampagneGold,
-                PearlIvory,
-                ChampagneGold,
-                CrimsonRuby,
-                RoyalNavy,
+                palette.stageRoyal,
+                palette.stageSecondary,
+                palette.stageMetallic,
+                palette.stagePearl,
+                palette.stageMetallic,
+                palette.stageSecondary,
+                palette.stageRoyal,
                 Color.Transparent
             )
         )
@@ -396,7 +388,7 @@ fun SplashScreen(
         val densityPx = LocalDensity.current.density
         val stageWpx = (stageMaxW.value * densityPx).coerceAtLeast(1f)
         val stageHpx = (stageH.value * densityPx).coerceAtLeast(1f)
-        val cache = remember(stageWpx, stageHpx) { CinemaStageCache(stageWpx, stageHpx) }
+        val cache = remember(stageWpx, stageHpx, palette) { CinemaStageCache(stageWpx, stageHpx, palette) }
 
         // Full-stage audio-reactive obsidian-navy/crimson bloom & velvet horizon glow
         Box(
@@ -494,9 +486,9 @@ fun SplashScreen(
                                     for (i in 0 until DUST_COUNT) {
                                         val twinkle = 0.42f + 0.58f * sin(t * 8.5f + cache.dustPhase[i])
                                         val c = when (cache.dustKind[i]) {
-                                            0 -> ChampagneGold
-                                            1 -> CrimsonRuby
-                                            else -> PearlIvory
+                                            0 -> palette.stageMetallic
+                                            1 -> palette.stageSecondary
+                                            else -> palette.stagePearl
                                         }
                                         val dy = -cache.dustRise[i] * t * (0.75f + 0.55f * air)
                                         drawCircle(
@@ -517,9 +509,9 @@ fun SplashScreen(
                                     if (age in 0f..1f) {
                                         val eased = easeOutQuint(age)
                                         val ringColor = when (bIdx % 3) {
-                                            0 -> RoyalNavy
-                                            1 -> CrimsonRuby
-                                            else -> ChampagneGold
+                                            0 -> palette.stageRoyal
+                                            1 -> palette.stageSecondary
+                                            else -> palette.stageMetallic
                                         }
                                         drawCircle(
                                             color = ringColor,
@@ -551,9 +543,9 @@ fun SplashScreen(
                                     val h = (4f + maxBarH * (band * 0.72f + bPulse * 0.28f) * shapeFalloff * waveRipple).coerceAtLeast(3f)
                                     val xOff = startOffset + u * spanX
                                     val color = when {
-                                        i < 3 -> ChampagneGold
-                                        i < 7 -> CrimsonRuby
-                                        else -> RoyalNavy
+                                        i < 3 -> palette.stageMetallic
+                                        i < 7 -> palette.stageSecondary
+                                        else -> palette.stageRoyal
                                     }
                                     val alpha = barVis * (0.38f + 0.56f * band) * (1f - u * 0.32f)
 
@@ -601,7 +593,7 @@ fun SplashScreen(
                                     val lx1 = cx + cos(a1L) * radiusX
                                     val ly1 = cy + sin(a1L) * radiusY * 0.78f
                                     drawLine(
-                                        color = if (u1 > 0.62f) CrimsonRuby else RoyalNavy,
+                                        color = if (u1 > 0.62f) palette.stageSecondary else palette.stageRoyal,
                                         start = Offset(lx0, ly0),
                                         end = Offset(lx1, ly1),
                                         strokeWidth = cache.wingStrokeMax * (0.18f + 0.82f * taper),
@@ -609,7 +601,7 @@ fun SplashScreen(
                                         alpha = 0.36f * taper * arcTrailFade
                                     )
                                     drawLine(
-                                        color = if (u1 > 0.72f) PearlIvory else ChampagneGold,
+                                        color = if (u1 > 0.72f) palette.stagePearl else palette.stageMetallic,
                                         start = Offset(lx0, ly0),
                                         end = Offset(lx1, ly1),
                                         strokeWidth = cache.wingCoreMax * (0.20f + 0.80f * taper),
@@ -617,7 +609,7 @@ fun SplashScreen(
                                         alpha = 0.86f * u1 * arcTrailFade
                                     )
 
-                                    // Right arc: Deep Royal Navy -> Champagne Gold (sweeps from -15° inward to 90° center-top)
+                                    // Right arc: Deep Glow -> Metallic Finish (sweeps from -15° inward to 90° center-top)
                                     val a0R = (-15f + p0 * 105f) * (PI.toFloat() / 180f)
                                     val a1R = (-15f + p1 * 105f) * (PI.toFloat() / 180f)
                                     val rx0 = cx + cos(a0R) * radiusX
@@ -625,7 +617,7 @@ fun SplashScreen(
                                     val rx1 = cx + cos(a1R) * radiusX
                                     val ry1 = cy + sin(a1R) * radiusY * 0.78f
                                     drawLine(
-                                        color = if (u1 > 0.62f) ChampagneGold else DeepNavyGlow,
+                                        color = if (u1 > 0.62f) palette.stageMetallic else palette.stageDeepGlow,
                                         start = Offset(rx0, ry0),
                                         end = Offset(rx1, ry1),
                                         strokeWidth = cache.wingStrokeMax * (0.18f + 0.82f * taper),
@@ -633,7 +625,7 @@ fun SplashScreen(
                                         alpha = 0.36f * taper * arcTrailFade
                                     )
                                     drawLine(
-                                        color = if (u1 > 0.72f) PearlIvory else CrimsonRuby,
+                                        color = if (u1 > 0.72f) palette.stagePearl else palette.stageSecondary,
                                         start = Offset(rx0, ry0),
                                         end = Offset(rx1, ry1),
                                         strokeWidth = cache.wingCoreMax * (0.20f + 0.80f * taper),
@@ -654,18 +646,18 @@ fun SplashScreen(
                                         val ring1 = smoothStep(t, 0.745f, 0.945f)
                                         if (ring1 in 0.005f..0.995f) {
                                             drawCircle(
-                                                color = ChampagneGold,
+                                                color = palette.stageMetallic,
                                                 radius = cache.flareRadius * (0.30f + 2.15f * easeOutQuint(ring1)),
                                                 center = Offset.Zero,
                                                 style = cache.ringBold,
                                                 alpha = (1f - ring1) * 0.88f
                                             )
                                         }
-                                        // Shockwave #2 (3.18s bass/brass slam): Deep Crimson-Ruby ring
+                                        // Shockwave #2 (3.18s bass/brass slam): Deep Secondary ring
                                         val ring2 = smoothStep(t, 0.790f, 0.995f)
                                         if (ring2 in 0.005f..0.995f) {
                                             drawCircle(
-                                                color = CrimsonRuby,
+                                                color = palette.stageSecondary,
                                                 radius = cache.flareRadius * (0.26f + 2.45f * easeOutQuint(ring2)),
                                                 center = Offset.Zero,
                                                 style = cache.ringThin,
@@ -679,7 +671,7 @@ fun SplashScreen(
                                             center = Offset.Zero,
                                             alpha = flareAlpha * 0.88f
                                         )
-                                        // Full-width navy -> ruby -> gold -> pearl anamorphic cinema streak
+                                        // Full-width anamorphic cinema streak
                                         val stretch = (0.35f + 0.85f * easeOutQuint(flareIn)) * (1f - smoothStep(t, 0.85f, 0.99f) * 0.35f)
                                         val hw = cache.streakHalfW * stretch
                                         val hh = cache.streakHeight * (0.55f + 0.55f * bass)
@@ -694,7 +686,7 @@ fun SplashScreen(
                                     val flash = smoothStep(t, 0.742f, 0.758f) * (1f - smoothStep(t, 0.762f, 0.820f))
                                     if (flash > 0.01f) {
                                         drawCircle(
-                                            color = PearlIvory,
+                                            color = palette.stagePearl,
                                             radius = cache.flareRadius * (0.20f + 0.40f * flash),
                                             center = Offset.Zero,
                                             alpha = flash * 0.80f
@@ -762,7 +754,7 @@ fun SplashScreen(
                             fontSize = titleSize,
                             letterSpacing = titleTracking
                         ),
-                        color = PearlIvory,
+                        color = palette.stagePearl,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         modifier = Modifier.graphicsLayer {

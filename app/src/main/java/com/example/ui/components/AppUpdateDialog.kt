@@ -85,6 +85,7 @@ import com.example.engine.ApkDownloadState
 import com.example.engine.AppReleaseInfo
 import com.example.engine.AppUpdateInstaller
 import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -193,13 +194,10 @@ fun AppUpdateDialog(
                 is ApkDownloadState.Error -> "Update Failed"
                 ApkDownloadState.Idle -> if (isNewerConfirmed) "Update Available" else "Latest GitHub Release"
             }
+            val motion = LocalDeloMotionProfile.current
             AnimatedContent(
                 targetState = titleText,
-                transitionSpec = {
-                    (fadeIn(tween(260, easing = DeloMotion.SilkEase)) +
-                        slideInVertically(tween(260, easing = DeloMotion.SilkEase)) { it / 4 }) togetherWith
-                        (fadeOut(tween(180, easing = DeloMotion.AppleEase)) + slideOutVertically(tween(180, easing = DeloMotion.AppleEase)) { -it / 5 })
-                },
+                transitionSpec = { DeloMotion.fadeThroughSpec(motion) },
                 label = "update_title_anim"
             ) { text ->
                 Text(
@@ -241,14 +239,11 @@ fun AppUpdateDialog(
                     }
                 }
 
+                val bodyMotion = LocalDeloMotionProfile.current
                 AnimatedContent(
                     targetState = currentState,
                     contentKey = { it::class },
-                    transitionSpec = {
-                        (fadeIn(tween(280, easing = DeloMotion.SilkEase)) +
-                            scaleIn(DeloMotion.liquidSpring(), initialScale = 0.965f)) togetherWith
-                            (fadeOut(tween(190, easing = DeloMotion.AppleEase)) + scaleOut(tween(190, easing = DeloMotion.AppleEase), targetScale = 0.975f))
-                    },
+                    transitionSpec = { DeloMotion.viewToggleSpec(bodyMotion) },
                     label = "update_body_anim"
                 ) { state ->
                     when (state) {
@@ -471,40 +466,41 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
     val errorColor = MaterialTheme.colorScheme.error
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
-    val infinite = rememberInfiniteTransition(label = "update_hero_loop")
-    val spinAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "update_orbit_spin"
-    )
-    val floatOffset by infinite.animateFloat(
-        initialValue = -3.5f,
-        targetValue = 3.5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "update_float_bob"
-    )
-    val pulseScale by infinite.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "update_pulse"
-    )
+    val isActiveProgress = state is ApkDownloadState.Downloading || state is ApkDownloadState.NeedsInstallPermission
+    val spinAngle: Float
+    val pulseScale: Float
+    if (isActiveProgress) {
+        val infinite = rememberInfiniteTransition(label = "update_hero_loop")
+        val animSpin by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "update_orbit_spin"
+        )
+        val animPulse by infinite.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "update_pulse"
+        )
+        spinAngle = animSpin
+        pulseScale = animPulse
+    } else {
+        spinAngle = 0f
+        pulseScale = 1f
+    }
 
     val burstProgress = remember { Animatable(0f) }
     val errorShake = remember { Animatable(0f) }
     val animatedArcProgress by animateFloatAsState(
         targetValue = if (state is ApkDownloadState.Downloading) (state.progress ?: 0.25f) else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 220f),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 280f),
         label = "update_arc_progress"
     )
 
@@ -538,29 +534,15 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
                 ApkDownloadState.Idle -> {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(primary.copy(alpha = 0.28f), secondary.copy(alpha = 0.10f), Color.Transparent),
+                            colors = listOf(primary.copy(alpha = 0.20f), secondary.copy(alpha = 0.06f), Color.Transparent),
                             center = center,
-                            radius = maxR * pulseScale
+                            radius = maxR
                         ),
-                        radius = maxR * pulseScale,
+                        radius = maxR,
                         center = center
                     )
-                    // Two delicate orbiting spark dots
-                    rotate(degrees = spinAngle * 0.45f, pivot = center) {
-                        val orbitR = maxR * 0.80f
-                        for (angleDeg in listOf(0.0, 180.0)) {
-                            val rad = angleDeg * PI / 180.0
-                            val dx = (cos(rad) * orbitR).toFloat()
-                            val dy = (sin(rad) * orbitR).toFloat()
-                            drawCircle(
-                                color = if (angleDeg == 0.0) primary else secondary,
-                                radius = 3.2.dp.toPx(),
-                                center = Offset(center.x + dx, center.y + dy)
-                            )
-                        }
-                    }
                     drawCircle(
-                        color = primary.copy(alpha = 0.16f),
+                        color = primary.copy(alpha = 0.14f),
                         radius = maxR * 0.66f,
                         center = center
                     )
@@ -656,10 +638,7 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
         AnimatedContent(
             targetState = state,
             contentKey = { it::class },
-            transitionSpec = {
-                (fadeIn(tween(230, easing = DeloMotion.SilkEase)) + scaleIn(DeloMotion.liquidSpring(), initialScale = 0.72f)) togetherWith
-                    (fadeOut(tween(160, easing = DeloMotion.AppleEase)) + scaleOut(tween(160, easing = DeloMotion.AppleEase), targetScale = 0.78f))
-            },
+            transitionSpec = { DeloMotion.iconCrossfadeSpec() },
             label = "update_hero_icon"
         ) { target ->
             when (target) {
@@ -667,17 +646,13 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
                     imageVector = Icons.Filled.RocketLaunch,
                     contentDescription = null,
                     tint = primary,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .graphicsLayer { translationY = floatOffset.dp.toPx() }
+                    modifier = Modifier.size(30.dp)
                 )
                 is ApkDownloadState.Downloading -> Icon(
                     imageVector = Icons.Filled.ArrowDownward,
                     contentDescription = null,
                     tint = primary,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer { translationY = floatOffset.dp.toPx() * 0.8f }
+                    modifier = Modifier.size(28.dp)
                 )
                 is ApkDownloadState.NeedsInstallPermission -> Icon(
                     imageVector = Icons.Filled.Security,
@@ -713,7 +688,7 @@ private fun ShimmerUpdateProgressBar(
 
     val animatedProgress by animateFloatAsState(
         targetValue = (progress ?: 0f).coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 200f),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 260f),
         label = "bar_progress"
     )
     val infinite = rememberInfiniteTransition(label = "bar_shimmer")

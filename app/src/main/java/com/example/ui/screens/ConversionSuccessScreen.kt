@@ -79,6 +79,8 @@ import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSuccess
+import com.example.ui.theme.LocalDeloDarkTheme
+import com.example.ui.theme.LocalDeloPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -93,6 +95,8 @@ fun ConversionSuccessScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = LocalDeloDarkTheme.current
+    val iconPalette = LocalDeloPalette.current.icons(isDark)
     var doc by remember { mutableStateOf<PdfDocument?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
@@ -114,16 +118,16 @@ fun ConversionSuccessScreen(
         launch {
             checkScale.animateTo(
                 targetValue = 1f,
-                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.44f, stiffness = 320f)
+                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.78f, stiffness = 360f)
             )
         }
         launch {
-            delay(60)
-            contentAlpha.animateTo(1f, DeloMotion.smoothTween(260))
+            delay(45)
+            contentAlpha.animateTo(1f, DeloMotion.smoothTween(230))
         }
         launch {
-            delay(60)
-            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = 280f))
+            delay(45)
+            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = 320f))
         }
     }
 
@@ -371,7 +375,7 @@ fun ConversionSuccessScreen(
                                 SuccessFeatureTile(
                                     icon = Icons.AutoMirrored.Filled.Chat,
                                     label = "WhatsApp",
-                                    tint = Color(0xFF16A34A),
+                                    tint = iconPalette.glyphTeal,
                                     onClick = { container.shareAndPrintHelper.shareToWhatsApp(currentDoc) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -384,21 +388,21 @@ fun ConversionSuccessScreen(
                                 SuccessFeatureTile(
                                     icon = Icons.Filled.Brush,
                                     label = "Doodle",
-                                    tint = Color(0xFFF59E0B),
+                                    tint = iconPalette.glyphAmber,
                                     onClick = { onOpenAnnotator(currentDoc.id, "PEN") },
                                     modifier = Modifier.weight(1f)
                                 )
                                 SuccessFeatureTile(
                                     icon = Icons.Filled.TextFields,
                                     label = "Add Text",
-                                    tint = Color(0xFFEC4899),
+                                    tint = iconPalette.glyphPdf,
                                     onClick = { onOpenAnnotator(currentDoc.id, "TEXT") },
                                     modifier = Modifier.weight(1f)
                                 )
                                 SuccessFeatureTile(
                                     icon = Icons.Filled.Draw,
                                     label = "Signature",
-                                    tint = Color(0xFF8B5CF6),
+                                    tint = iconPalette.glyphViolet,
                                     onClick = { onOpenAnnotator(currentDoc.id, "SIGNATURE") },
                                     modifier = Modifier.weight(1f)
                                 )
