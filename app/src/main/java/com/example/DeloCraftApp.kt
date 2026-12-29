@@ -61,6 +61,8 @@ class AppContainer(private val application: Application) {
     ) { performanceProfile }
     val pdfRenderCache = PdfRenderCache(application, performanceProfile)
     val ocrEngine = com.example.engine.PdfOcrEngine(application, storageHelper, pdfEditorEngine) { performanceProfile }
+    val translationEngine = com.example.engine.OfflineTranslationEngine(application, storageHelper) { performanceProfile }
+    val digitalInkEngine = com.example.engine.DigitalInkEngine(application, storageHelper) { performanceProfile }
     val shareAndPrintHelper = ShareAndPrintHelper(application, storageHelper)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

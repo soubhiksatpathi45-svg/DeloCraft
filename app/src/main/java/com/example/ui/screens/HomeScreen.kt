@@ -95,6 +95,7 @@ import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomAppBar
@@ -375,7 +376,9 @@ fun HomeScreen(
     onNavigateToAnnotator: (docId: Long, initialToolName: String?) -> Unit,
     onNavigateToTools: (Int, Long, Boolean) -> Unit,
     onNavigateToToolsHub: () -> Unit,
-    onNavigateToSettings: (initialTab: Int) -> Unit
+    onNavigateToSettings: (initialTab: Int) -> Unit,
+    onNavigateToCameraTranslate: () -> Unit = {},
+    onNavigateToHandwriting: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -428,7 +431,9 @@ fun HomeScreen(
         onNavigateToReader = onNavigateToReader,
         onNavigateToAnnotator = onNavigateToAnnotator,
         onNavigateToTools = onNavigateToTools,
-        onNavigateToToolsHub = onNavigateToToolsHub
+        onNavigateToToolsHub = onNavigateToToolsHub,
+        onNavigateToCameraTranslate = onNavigateToCameraTranslate,
+        onNavigateToHandwriting = onNavigateToHandwriting
     )
 
     val safPdfLauncher = rememberLauncherForActivityResult(
@@ -1357,6 +1362,10 @@ fun HomeScreen(
                     OverflowItem(Icons.Filled.DocumentScanner, "Extract Text (OCR)") {
                         overflowDoc = null
                         onNavigateToTools(PdfToolCategory.OCR_TEXT.ordinal, doc.id, false)
+                    }
+                    OverflowItem(Icons.Filled.Translate, "Translate Document") {
+                        overflowDoc = null
+                        onNavigateToTools(PdfToolCategory.TRANSLATE.ordinal, doc.id, false)
                     }
                     OverflowItem(Icons.Filled.Print, "Print") {
                         overflowDoc = null

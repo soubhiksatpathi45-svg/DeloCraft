@@ -59,7 +59,10 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.SpaceDashboard
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FolderCopy
@@ -1199,6 +1202,9 @@ enum class DeloToolId(val title: String) {
     SPLIT_PDF("Split PDF"),
     PAGES_PER_SHEET("Pages / Sheet"),
     OCR_TEXT("Extract Text"),
+    TRANSLATE_DOC("Translate"),
+    CAMERA_TRANSLATE("Cam Translate"),
+    HANDWRITING("Handwriting"),
 
     MORE("More")
 }
@@ -1308,6 +1314,24 @@ fun ToolArtworkIcon(
         )
         DeloToolId.PAGES_PER_SHEET -> PagesPerSheetBadgeIcon(utilityBadge, size)
         DeloToolId.OCR_TEXT -> DocTypePageBadge("OCR", tealBadge, badgeFg, size)
+        DeloToolId.TRANSLATE_DOC -> Icon(
+            imageVector = Icons.Filled.Translate,
+            contentDescription = null,
+            tint = violetGlyph,
+            modifier = Modifier.size(size)
+        )
+        DeloToolId.CAMERA_TRANSLATE -> Icon(
+            imageVector = Icons.Filled.CameraAlt,
+            contentDescription = null,
+            tint = tealGlyph,
+            modifier = Modifier.size(size)
+        )
+        DeloToolId.HANDWRITING -> Icon(
+            imageVector = Icons.Filled.EditNote,
+            contentDescription = null,
+            tint = slidesGlyph,
+            modifier = Modifier.size(size)
+        )
         DeloToolId.MORE -> MoreGridBadgeIcon(tealBadge, violetBadge, size)
     }
 }

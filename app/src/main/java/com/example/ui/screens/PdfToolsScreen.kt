@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -140,6 +141,7 @@ import com.example.engine.PdfEditorEngine
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PasswordPromptDialog
+import com.example.ui.components.DocumentTranslateToolView
 import com.example.ui.components.PdfOcrToolView
 import com.example.ui.components.PdfThumbnailBox
 import com.example.ui.components.rememberDeloAdaptiveLayout
@@ -164,7 +166,8 @@ enum class PdfToolCategory(val label: String, val icon: ImageVector) {
     SPLIT("Split", Icons.Filled.CallSplit),
     TO_IMAGES("To Images", Icons.Filled.Image),
     PAGES_PER_SHEET("Pages / Sheet", Icons.Filled.GridView),
-    OCR_TEXT("OCR Text", Icons.Filled.TextSnippet)
+    OCR_TEXT("OCR Text", Icons.Filled.TextSnippet),
+    TRANSLATE("Translate", Icons.Filled.Translate)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -175,7 +178,9 @@ fun PdfToolsScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenReader: (Long) -> Unit,
-    preferUnlock: Boolean = false
+    preferUnlock: Boolean = false,
+    initialText: String = "",
+    onOpenCameraTranslate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -191,6 +196,7 @@ fun PdfToolsScreen(
     var lastCompressedDocId by remember { mutableStateOf<Long?>(null) }
     var showDocPicker by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
+    var translateSeedText by remember(initialText) { mutableStateOf(initialText) }
 
     LaunchedEffect(preselectedDocId, allDocs) {
         if (preselectedDocId > 0 && selectedDoc == null) {
@@ -454,6 +460,31 @@ fun PdfToolsScreen(
                                                 res.fileSizeBytes, res.pageCount, false
                                             )
                                             snackbarHostState.showSnackbar("Saved searchable PDF: ${reg.displayName}")
+                                            onOpenReader(reg.id)
+                                        }
+                                    },
+                                    onTranslateText = { extracted ->
+                                        translateSeedText = extracted
+                                        activeTool = PdfToolCategory.TRANSLATE
+                                    },
+                                    onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+
+                                PdfToolCategory.TRANSLATE -> DocumentTranslateToolView(
+                                    doc = selectedDoc,
+                                    container = container,
+                                    isProcessing = isProcessing,
+                                    initialText = translateSeedText,
+                                    onPickDoc = { showDocPicker = true },
+                                    onOpenCameraTranslate = onOpenCameraTranslate,
+                                    onProcessing = { isProcessing = it },
+                                    onSavedPdf = { res ->
+                                        scope.launch {
+                                            val reg = container.pdfRepository.registerCreatedPdf(
+                                                res.filePath, res.contentUri, res.displayName,
+                                                res.fileSizeBytes, res.pageCount, false
+                                            )
+                                            snackbarHostState.showSnackbar("Saved translated PDF: ${reg.displayName}")
                                             onOpenReader(reg.id)
                                         }
                                     },

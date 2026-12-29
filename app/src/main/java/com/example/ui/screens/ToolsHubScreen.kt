@@ -68,9 +68,15 @@ private val ConvertTools = listOf(
     DeloToolId.PDF_TO_PPT
 )
 
+private val SmartOfflineTools = listOf(
+    DeloToolId.OCR_TEXT,
+    DeloToolId.TRANSLATE_DOC,
+    DeloToolId.CAMERA_TRANSLATE,
+    DeloToolId.HANDWRITING
+)
+
 private val PopularTools = listOf(
     DeloToolId.SMART_SCAN,
-    DeloToolId.OCR_TEXT,
     DeloToolId.SCAN_ID_CARD,
     DeloToolId.IMPORT_PDF,
     DeloToolId.PRINT_PDF
@@ -99,7 +105,9 @@ fun ToolsHubScreen(
     onNavigateToCamera: (startInIdCardMode: Boolean) -> Unit,
     onNavigateToReader: (Long) -> Unit,
     onNavigateToAnnotator: (docId: Long, initialToolName: String?) -> Unit,
-    onNavigateToTools: (toolIndex: Int, preselectedDocId: Long, preferUnlock: Boolean) -> Unit
+    onNavigateToTools: (toolIndex: Int, preselectedDocId: Long, preferUnlock: Boolean) -> Unit,
+    onNavigateToCameraTranslate: () -> Unit = {},
+    onNavigateToHandwriting: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val controller = rememberToolActionController(
@@ -111,7 +119,9 @@ fun ToolsHubScreen(
         onNavigateToReader = onNavigateToReader,
         onNavigateToAnnotator = onNavigateToAnnotator,
         onNavigateToTools = onNavigateToTools,
-        onNavigateToToolsHub = {}
+        onNavigateToToolsHub = {},
+        onNavigateToCameraTranslate = onNavigateToCameraTranslate,
+        onNavigateToHandwriting = onNavigateToHandwriting
     )
 
     LiquidGlassBackdrop {
@@ -152,6 +162,7 @@ fun ToolsHubScreen(
             ) {
                 val adaptive = rememberDeloAdaptiveLayout(maxWidth, maxHeight)
                 val columns = adaptive.toolGridColumns
+                val smartRows = remember(columns) { SmartOfflineTools.chunked(columns) }
                 val convertRows = remember(columns) { ConvertTools.chunked(columns) }
                 val popularRows = remember(columns) { PopularTools.chunked(columns) }
                 val editRows = remember(columns) { EditTools.chunked(columns) }
@@ -168,6 +179,22 @@ fun ToolsHubScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item(key = "header_smart") {
+                        ToolSectionHeader("On-Device AI (Offline)")
+                    }
+                    items(smartRows.size, key = { "smart_row_$it" }) { rowIdx ->
+                        val rowKey = "smart_row_$rowIdx"
+                        ToolGridRow(
+                            tools = smartRows[rowIdx],
+                            columns = columns,
+                            playEntrance = rowKey !in revealedRowKeys.value,
+                            onEntrancePlayed = { revealedRowKeys.value = revealedRowKeys.value + rowKey },
+                            onSelect = controller.launchTool
+                        )
+                    }
+
+                    item(key = "spacer_smart") { Spacer(modifier = Modifier.height(8.dp)) }
+
                     item(key = "header_convert") {
                         ToolSectionHeader("Convert")
                     }

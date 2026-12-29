@@ -43,6 +43,22 @@ data class OcrDocumentResult(
 )
 
 /**
+ * Normalized bounding box (0f..1f) and extracted text for a single recognized block.
+ */
+data class OcrBlockBounds(
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+data class OcrImageBlocksResult(
+    val blocks: List<OcrBlockBounds>,
+    val fullText: String
+)
+
+/**
  * 100% free, keyless, on-device OCR engine powered by the bundled Google ML Kit
  * Text Recognition module (`com.google.mlkit:text-recognition`).
  * Works completely offline with zero network calls or cloud uploads.
@@ -98,6 +114,65 @@ class PdfOcrEngine(
                 runCatching { recognizer.close() }
             }
         }
+    }
+
+    /**
+     * Extracts text blocks with normalized coordinates (0f..1f) from a [Bitmap] for
+     * live or snap-and-read Camera Translation overlays.
+     */
+    suspend fun recognizeBitmapBlocks(
+        bitmap: Bitmap,
+        rotationDegrees: Int = 0
+    ): Result<OcrImageBlocksResult> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            try {
+                recognizeInputImageBlocks(
+                    recognizer = recognizer,
+                    input = InputImage.fromBitmap(bitmap, rotationDegrees),
+                    uprightWidth = if (rotationDegrees == 90 || rotationDegrees == 270) bitmap.height else bitmap.width,
+                    uprightHeight = if (rotationDegrees == 90 || rotationDegrees == 270) bitmap.width else bitmap.height
+                )
+            } finally {
+                runCatching { recognizer.close() }
+            }
+        }
+    }
+
+    /**
+     * Reusable block-recognition helper that accepts a caller-owned [TextRecognizer]
+     * so live CameraX translation avoids creating/destroying native clients every frame.
+     */
+    suspend fun recognizeInputImageBlocks(
+        recognizer: com.google.mlkit.vision.text.TextRecognizer,
+        input: InputImage,
+        uprightWidth: Int,
+        uprightHeight: Int
+    ): OcrImageBlocksResult = suspendCancellableCoroutine { cont ->
+        val safeW = uprightWidth.coerceAtLeast(1).toFloat()
+        val safeH = uprightHeight.coerceAtLeast(1).toFloat()
+        recognizer.process(input)
+            .addOnSuccessListener { visionText ->
+                val blocks = visionText.textBlocks.mapNotNull { block ->
+                    val cleaned = block.text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+                    val rect = block.boundingBox ?: return@mapNotNull null
+                    if (cleaned.isEmpty()) return@mapNotNull null
+                    OcrBlockBounds(
+                        text = cleaned,
+                        left = (rect.left / safeW).coerceIn(0f, 1f),
+                        top = (rect.top / safeH).coerceIn(0f, 1f),
+                        right = (rect.right / safeW).coerceIn(0f, 1f),
+                        bottom = (rect.bottom / safeH).coerceIn(0f, 1f)
+                    )
+                }
+                val combined = blocks.joinToString("\n\n") { it.text }
+                if (cont.isActive) {
+                    cont.resume(OcrImageBlocksResult(blocks = blocks, fullText = combined))
+                }
+            }
+            .addOnFailureListener { err ->
+                if (cont.isActive) cont.resumeWithException(err)
+            }
     }
 
     /**

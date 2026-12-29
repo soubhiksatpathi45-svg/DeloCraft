@@ -83,7 +83,9 @@ fun rememberToolActionController(
     onNavigateToReader: (Long) -> Unit,
     onNavigateToAnnotator: (docId: Long, initialToolName: String?) -> Unit,
     onNavigateToTools: (toolIndex: Int, preselectedDocId: Long, preferUnlock: Boolean) -> Unit,
-    onNavigateToToolsHub: () -> Unit
+    onNavigateToToolsHub: () -> Unit,
+    onNavigateToCameraTranslate: () -> Unit = {},
+    onNavigateToHandwriting: () -> Unit = {}
 ): ToolActionController {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -352,6 +354,8 @@ fun rememberToolActionController(
     val currentOnNavigateToCamera by rememberUpdatedState(onNavigateToCamera)
     val currentOnNavigateToTools by rememberUpdatedState(onNavigateToTools)
     val currentOnNavigateToToolsHub by rememberUpdatedState(onNavigateToToolsHub)
+    val currentOnNavigateToCameraTranslate by rememberUpdatedState(onNavigateToCameraTranslate)
+    val currentOnNavigateToHandwriting by rememberUpdatedState(onNavigateToHandwriting)
     val currentDocxPicker by rememberUpdatedState(docxPickerLauncher)
     val currentPptPicker by rememberUpdatedState(pptPickerLauncher)
     val currentImportPdfPicker by rememberUpdatedState(importPdfLauncher)
@@ -395,6 +399,9 @@ fun rememberToolActionController(
                 DeloToolId.SPLIT_PDF -> currentOnNavigateToTools(PdfToolCategory.SPLIT.ordinal, -1L, false)
                 DeloToolId.PAGES_PER_SHEET -> currentOnNavigateToTools(PdfToolCategory.PAGES_PER_SHEET.ordinal, -1L, false)
                 DeloToolId.OCR_TEXT -> currentOnNavigateToTools(PdfToolCategory.OCR_TEXT.ordinal, -1L, false)
+                DeloToolId.TRANSLATE_DOC -> currentOnNavigateToTools(PdfToolCategory.TRANSLATE.ordinal, -1L, false)
+                DeloToolId.CAMERA_TRANSLATE -> currentOnNavigateToCameraTranslate()
+                DeloToolId.HANDWRITING -> currentOnNavigateToHandwriting()
 
                 DeloToolId.MORE -> currentOnNavigateToToolsHub()
             }

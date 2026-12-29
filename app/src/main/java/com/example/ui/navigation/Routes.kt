@@ -47,8 +47,15 @@ sealed interface DeloRoute {
     data class PdfTools(
         val initialToolIndex: Int = 0,
         val preselectedDocId: Long = -1L,
-        val preferUnlock: Boolean = false
+        val preferUnlock: Boolean = false,
+        val initialText: String = ""
     ) : DeloRoute
+
+    @Serializable
+    data object CameraTranslate : DeloRoute
+
+    @Serializable
+    data object HandwritingPad : DeloRoute
 
     @Serializable
     data class Settings(val initialTab: Int = 0) : DeloRoute

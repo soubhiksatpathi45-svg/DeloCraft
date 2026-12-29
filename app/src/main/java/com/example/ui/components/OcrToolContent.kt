@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,7 +86,8 @@ fun PdfOcrToolView(
     onPickDoc: () -> Unit,
     onProcessing: (Boolean) -> Unit,
     onSavedTextPdf: (GeneratedPdfResult) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onTranslateText: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -327,7 +329,8 @@ fun PdfOcrToolView(
                                 isSavingPdf = false
                             }
                         }
-                    }
+                    },
+                    onTranslateText = onTranslateText
                 )
             }
         }
@@ -589,7 +592,8 @@ private fun OcrResultSection(
     onToggleCombined: (Boolean) -> Unit,
     onCopyText: (text: String, label: String) -> Unit,
     onShareText: (text: String) -> Unit,
-    onSaveTextPdf: () -> Unit
+    onSaveTextPdf: () -> Unit,
+    onTranslateText: ((String) -> Unit)? = null
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Stats row
@@ -651,6 +655,20 @@ private fun OcrResultSection(
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Save as Searchable Text PDF")
+            }
+        }
+
+        if (onTranslateText != null && result.totalCharacters > 0) {
+            OutlinedButton(
+                onClick = { onTranslateText(result.fullText) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ocr_translate_button")
+            ) {
+                Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Translate Extracted Text Offline")
             }
         }
 

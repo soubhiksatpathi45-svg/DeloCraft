@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.example.ui.components.DeloOrbitalSpinner
@@ -110,6 +111,7 @@ import com.example.ui.components.ColorMotionLabCard
 import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.OfflineAiModelsDialog
 import com.example.ui.components.PaperWatermarkSection
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
@@ -136,6 +138,7 @@ fun SettingsScreen(
     var isAppUpToDate by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateDialogState by remember { mutableStateOf<Pair<AppReleaseInfo, Boolean>?>(null) }
+    var showOfflineModelsDialog by remember { mutableStateOf(false) }
 
     val copiedTemplate = stringResource(id = R.string.copied_to_clipboard)
     fun copyToClipboard(label: String, value: String) {
@@ -575,6 +578,41 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("Clear")
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Offline AI Models",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Manage cached translation & handwriting packs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showOfflineModelsDialog = true },
+                            modifier = Modifier.testTag("settings_manage_ai_models")
+                        ) {
+                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Manage")
+                        }
+                    }
+
+                    if (showOfflineModelsDialog) {
+                        OfflineAiModelsDialog(
+                            container = container,
+                            onDismiss = { showOfflineModelsDialog = false },
+                            onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        )
                     }
 
                     HorizontalDivider()

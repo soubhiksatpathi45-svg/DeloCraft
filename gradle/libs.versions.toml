@@ -45,6 +45,9 @@ exifinterface = "1.4.0"
 kotlinxSerializationJson = "1.8.0"
 mlkitSubjectSegmentation = "16.0.0-beta1"
 mlkitTextRecognition = "16.0.1"
+mlkitTranslate = "17.0.3"
+mlkitDigitalInk = "19.0.0"
+mlkitLanguageId = "17.0.6"
 
 
 [libraries]
@@ -104,6 +107,9 @@ androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterfa
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 mlkit-subject-segmentation = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
+mlkit-digital-ink = { group = "com.google.mlkit", name = "digital-ink-recognition", version.ref = "mlkitDigitalInk" }
+mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.ref = "mlkitLanguageId" }
 
 
 [plugins]

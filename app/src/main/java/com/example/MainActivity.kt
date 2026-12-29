@@ -40,8 +40,10 @@ import com.example.engine.DevicePerformanceProfile
 import com.example.engine.runCatchingCancellable
 import com.example.ui.navigation.DeloRoute
 import com.example.ui.screens.CameraScannerScreen
+import com.example.ui.screens.CameraTranslateScreen
 import com.example.ui.screens.ConversionSuccessScreen
 import com.example.ui.screens.GalleryPickerScreen
+import com.example.ui.screens.HandwritingPadScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeViewModel
 import com.example.ui.screens.ImageEditorScreen
@@ -340,6 +342,16 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate(DeloRoute.Settings(initialTab = initialTab)) {
                                     launchSingleTop = true
                                 }
+                            },
+                            onNavigateToCameraTranslate = {
+                                navController.navigate(DeloRoute.CameraTranslate) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNavigateToHandwriting = {
+                                navController.navigate(DeloRoute.HandwritingPad) {
+                                    launchSingleTop = true
+                                }
                             }
                         )
                     }
@@ -378,6 +390,16 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate(
                                     DeloRoute.PdfTools(toolIdx, preselectedId, preferUnlock)
                                 ) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNavigateToCameraTranslate = {
+                                navController.navigate(DeloRoute.CameraTranslate) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNavigateToHandwriting = {
+                                navController.navigate(DeloRoute.HandwritingPad) {
                                     launchSingleTop = true
                                 }
                             }
@@ -426,7 +448,12 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
-                            startInIdCardMode = route.startInIdCardMode
+                            startInIdCardMode = route.startInIdCardMode,
+                            onOpenCameraTranslate = {
+                                navController.navigate(DeloRoute.CameraTranslate) {
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
 
@@ -530,7 +557,49 @@ class MainActivity : ComponentActivity() {
                                     popUpTo(DeloRoute.Home)
                                 }
                             },
-                            preferUnlock = route.preferUnlock
+                            preferUnlock = route.preferUnlock,
+                            initialText = route.initialText,
+                            onOpenCameraTranslate = {
+                                navController.navigate(DeloRoute.CameraTranslate) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.CameraTranslate> {
+                        CameraTranslateScreen(
+                            container = appContainer,
+                            onBack = safePopBackStack,
+                            onOpenReader = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            }
+                        )
+                    }
+
+                    composable<DeloRoute.HandwritingPad> {
+                        HandwritingPadScreen(
+                            container = appContainer,
+                            onBack = safePopBackStack,
+                            onOpenReader = { docId ->
+                                navController.navigate(DeloRoute.PdfReader(docId)) {
+                                    popUpTo(DeloRoute.Home)
+                                }
+                            },
+                            onTranslateText = { text ->
+                                navController.navigate(
+                                    DeloRoute.PdfTools(
+                                        initialToolIndex = com.example.ui.screens.PdfToolCategory.TRANSLATE.ordinal,
+                                        preselectedDocId = -1L,
+                                        preferUnlock = false,
+                                        initialText = text
+                                    )
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
 

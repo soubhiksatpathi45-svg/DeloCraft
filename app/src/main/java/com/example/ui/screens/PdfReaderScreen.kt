@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -106,6 +107,7 @@ import com.example.ui.components.DeloDropdownMenu
 import com.example.ui.components.DeloDropdownMenuItem
 import com.example.ui.components.PasswordPromptDialog
 import com.example.ui.components.ReaderOcrBottomSheet
+import com.example.ui.components.ReaderTranslateBottomSheet
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import kotlinx.coroutines.FlowPreview
@@ -143,6 +145,7 @@ fun PdfReaderScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showOcrSheet by remember { mutableStateOf(false) }
+    var showTranslateSheet by remember { mutableStateOf(false) }
     var unlockedPassword by remember { mutableStateOf<String?>(null) }
 
     var currentPage by remember { mutableIntStateOf(0) }
@@ -665,6 +668,14 @@ fun PdfReaderScreen(
                                                     }
                                                 )
                                                 DeloDropdownMenuItem(
+                                                    text = "Translate Offline",
+                                                    leadingIcon = Icons.Filled.Translate,
+                                                    onClick = {
+                                                        showOverflowMenu = false
+                                                        showTranslateSheet = true
+                                                    }
+                                                )
+                                                DeloDropdownMenuItem(
                                                     text = "Edit / Annotate",
                                                     leadingIcon = Icons.Filled.Edit,
                                                     onClick = {
@@ -696,6 +707,12 @@ fun PdfReaderScreen(
                                             modifier = Modifier.testTag("reader_ocr_button")
                                         ) {
                                             Icon(Icons.Filled.DocumentScanner, contentDescription = "Extract Text (OCR)")
+                                        }
+                                        IconButton(
+                                            onClick = { showTranslateSheet = true },
+                                            modifier = Modifier.testTag("reader_translate_button")
+                                        ) {
+                                            Icon(Icons.Filled.Translate, contentDescription = "Translate Offline")
                                         }
                                         IconButton(
                                             onClick = { onOpenAnnotator(currentDoc.id) },
@@ -861,6 +878,34 @@ fun PdfReaderScreen(
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                     showOcrSheet = false
+                }
+            }
+        )
+    }
+
+    if (showTranslateSheet && ocrDoc != null && pageCount > 0 && !needsPassword) {
+        ReaderTranslateBottomSheet(
+            doc = ocrDoc,
+            currentPageIndex = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+            pageCount = pageCount,
+            unlockedPassword = unlockedPassword,
+            container = container,
+            onDismiss = { showTranslateSheet = false },
+            onMessage = { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onSavedPdf = { res ->
+                scope.launch {
+                    val reg = container.pdfRepository.registerCreatedPdf(
+                        res.filePath, res.contentUri, res.displayName,
+                        res.fileSizeBytes, res.pageCount, false
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        "Saved translated PDF: ${reg.displayName}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    showTranslateSheet = false
                 }
             }
         )

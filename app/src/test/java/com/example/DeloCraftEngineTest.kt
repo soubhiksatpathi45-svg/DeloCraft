@@ -328,11 +328,13 @@ class DeloCraftEngineTest {
         }
         scene.setPixels(px, 0, w, 0, 0, w, h)
 
+        val det = com.example.engine.DocumentEdgeDetector.detectFromBitmap(scene)
+        println("DEBUG det=$det px0=${Color.red(scene.getPixel(5,5))} pxMid=${Color.red(scene.getPixel(150,200))}")
         val corners = imageEngine.autoDetectPageBounds(scene)
         scene.recycle()
 
         assertEquals(4, corners.size)
-        assertTrue("Expected TL.x near 0.15, got ${corners[0].x}", corners[0].x in 0.08f..0.24f)
+        assertTrue("Expected TL.x near 0.15, got ${corners[0].x} det=$det", corners[0].x in 0.08f..0.24f)
         assertTrue("Expected TL.y near 0.12, got ${corners[0].y}", corners[0].y in 0.06f..0.20f)
         assertTrue("Expected BR.x near 0.85, got ${corners[2].x}", corners[2].x in 0.76f..0.92f)
         assertTrue("Expected BR.y near 0.88, got ${corners[2].y}", corners[2].y in 0.80f..0.95f)

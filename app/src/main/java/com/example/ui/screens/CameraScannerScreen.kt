@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -160,7 +161,8 @@ fun CameraScannerScreen(
     workspaceViewModel: SharedWorkspaceViewModel,
     onBack: () -> Unit,
     onFinishedScanning: () -> Unit,
-    startInIdCardMode: Boolean = false
+    startInIdCardMode: Boolean = false,
+    onOpenCameraTranslate: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -845,6 +847,18 @@ fun CameraScannerScreen(
                         contentDescription = if (autoCapture) "Disable auto-capture" else "Enable auto-capture",
                         tint = if (autoCapture) DeloSuccess else Color.White
                     )
+                }
+                if (onOpenCameraTranslate != null) {
+                    IconButton(
+                        onClick = onOpenCameraTranslate,
+                        modifier = Modifier.testTag("camera_open_translate_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.Translate,
+                            contentDescription = "Switch to Camera Translate",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
