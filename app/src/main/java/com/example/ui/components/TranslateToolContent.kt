@@ -5,8 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -112,6 +112,7 @@ fun DocumentTranslateToolView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val motion = LocalDeloMotionProfile.current
 
     var sourceModeIsText by remember(initialText) { mutableStateOf(initialText.isNotBlank()) }
     var textInput by remember(initialText) { mutableStateOf(initialText) }
@@ -379,7 +380,11 @@ fun DocumentTranslateToolView(
                     label = { Text("Page Range") }
                 )
             }
-            AnimatedVisibility(visible = !scanAllPages) {
+            AnimatedVisibility(
+                visible = !scanAllPages,
+                enter = DeloMotion.revealExpand(motion),
+                exit = DeloMotion.revealCollapse(motion)
+            ) {
                 OutlinedTextField(
                     value = pageRangeInput,
                     onValueChange = { pageRangeInput = it },
@@ -473,8 +478,8 @@ fun DocumentTranslateToolView(
         // Result Card
         AnimatedVisibility(
             visible = result != null && !isProcessing,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = DeloMotion.revealExpand(motion),
+            exit = DeloMotion.revealCollapse(motion)
         ) {
             result?.let { res ->
                 TranslationResultCard(

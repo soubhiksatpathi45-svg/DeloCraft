@@ -17,8 +17,8 @@ android {
     applicationId = "com.delocraft.pdfmaker"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "3.2.4"
+    versionCode = 7
+    versionName = "3.2.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -43,8 +43,9 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -74,9 +75,19 @@ android {
       excludes += setOf(
         "META-INF/DEPENDENCIES",
         "META-INF/LICENSE",
+        "META-INF/LICENSE.md",
         "META-INF/LICENSE.txt",
         "META-INF/NOTICE",
-        "META-INF/NOTICE.txt"
+        "META-INF/NOTICE.md",
+        "META-INF/NOTICE.txt",
+        "META-INF/AL2.0",
+        "META-INF/LGPL2.1",
+        "META-INF/CHANGES",
+        "META-INF/README.md",
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json",
+        "org/bouncycastle/pqc/**",
+        "org/bouncycastle/x509/CertPathReviewerMessages*.properties"
       )
     }
   }

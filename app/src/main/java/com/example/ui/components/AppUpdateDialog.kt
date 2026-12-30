@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -484,7 +483,7 @@ private fun UpdateHeroVisual(state: ApkDownloadState) {
             initialValue = 0.94f,
             targetValue = 1.06f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1420, easing = DeloMotion.BreathEase),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "update_pulse"

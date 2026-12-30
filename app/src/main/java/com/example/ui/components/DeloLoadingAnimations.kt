@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -71,7 +70,7 @@ fun DeloFolioLoader(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = cycleMs / 2, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = cycleMs / 2, easing = DeloMotion.BreathEase),
             repeatMode = RepeatMode.Reverse
         ),
         label = "folio_breath"
@@ -326,14 +325,14 @@ fun DeloShimmerBar(
         initialValue = -0.35f,
         targetValue = 1.35f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1280, easing = DeloMotion.BreathEase),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmer_sweep"
     )
     val smoothProgress by animateFloatAsState(
         targetValue = (progress ?: 0f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 200, easing = DeloMotion.SilkEase),
+        animationSpec = tween(durationMillis = 220, easing = DeloMotion.EmphasizedDecel),
         label = "shimmer_progress"
     )
 
@@ -415,7 +414,7 @@ fun DeloBgRemovalScanner(
         initialValue = 0.06f,
         targetValue = 0.94f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1180, easing = DeloMotion.BreathEase),
             repeatMode = RepeatMode.Reverse
         ),
         label = "scan_line_y"
@@ -424,7 +423,7 @@ fun DeloBgRemovalScanner(
         initialValue = 0.45f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 720, easing = DeloMotion.BreathEase),
             repeatMode = RepeatMode.Reverse
         ),
         label = "scan_glow"

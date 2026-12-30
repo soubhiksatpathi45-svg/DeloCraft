@@ -29,8 +29,8 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -745,10 +745,11 @@ fun CameraTranslateScreen(
 
             // Status / download pill
             val activeNotice = statusNotice
+            val motion = LocalDeloMotionProfile.current
             AnimatedVisibility(
                 visible = activeNotice != null || isProcessingSnapshot,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = DeloMotion.pillEnter(motion),
+                exit = DeloMotion.pillExit(motion),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()

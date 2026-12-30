@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -509,7 +512,12 @@ fun HandwritingPadScreen(
                     }
 
                     // Top Guess & Alternatives Strip
-                    AnimatedVisibility(visible = recognizedCandidate.isNotBlank()) {
+                    val motion = LocalDeloMotionProfile.current
+                    AnimatedVisibility(
+                        visible = recognizedCandidate.isNotBlank(),
+                        enter = DeloMotion.revealExpand(motion),
+                        exit = DeloMotion.revealCollapse(motion)
+                    ) {
                         LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier
@@ -528,12 +536,18 @@ fun HandwritingPadScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        Text(
-                                            text = recognizedCandidate,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.testTag("ink_recognized_preview")
-                                        )
+                                        AnimatedContent(
+                                            targetState = recognizedCandidate,
+                                            transitionSpec = { DeloMotion.fadeThroughSpec(motion) },
+                                            label = "ink_candidate_text"
+                                        ) { candidateText ->
+                                            Text(
+                                                text = candidateText,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.testTag("ink_recognized_preview")
+                                            )
+                                        }
                                     }
                                     Button(
                                         onClick = {

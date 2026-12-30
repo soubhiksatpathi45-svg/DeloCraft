@@ -5,11 +5,8 @@ import android.graphics.Matrix
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -459,16 +456,14 @@ fun ScannerCropEnhanceView(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
+            val motion = LocalDeloMotionProfile.current
             AnimatedContent(
                 targetState = stage,
                 transitionSpec = {
-                    if (targetState == ScannerReviewStage.ENHANCE) {
-                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { -it / 4 } + fadeOut())
-                    } else {
-                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { it / 4 } + fadeOut())
-                    }
+                    DeloMotion.stageSwitchSpec(
+                        forward = targetState == ScannerReviewStage.ENHANCE,
+                        profile = motion
+                    )
                 },
                 label = "scanner_review_stage"
             ) { currentStage ->
@@ -586,7 +581,12 @@ fun ScannerCropEnhanceView(
             ) {
                 if (stage == ScannerReviewStage.ENHANCE) {
                     // Collapsible Fine-Tune sliders
-                    AnimatedVisibility(visible = showAdjustSliders) {
+                    val motion = LocalDeloMotionProfile.current
+                    AnimatedVisibility(
+                        visible = showAdjustSliders,
+                        enter = DeloMotion.revealExpand(motion),
+                        exit = DeloMotion.revealCollapse(motion)
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

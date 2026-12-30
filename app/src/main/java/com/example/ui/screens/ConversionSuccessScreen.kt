@@ -113,21 +113,22 @@ fun ConversionSuccessScreen(
         }
     }
 
+    val motion = com.example.ui.theme.LocalDeloMotionProfile.current
     LaunchedEffect(documentId) {
         doc = container.pdfRepository.getById(documentId)
         launch {
             checkScale.animateTo(
                 targetValue = 1f,
-                animationSpec = DeloMotion.bouncySpring(dampingRatio = 0.78f, stiffness = 360f)
+                animationSpec = motion.heroPopSpring()
             )
         }
         launch {
-            delay(45)
-            contentAlpha.animateTo(1f, DeloMotion.smoothTween(230))
+            delay(40)
+            contentAlpha.animateTo(1f, DeloMotion.smoothTween((motion.colorTransitionMs * 0.72f).toInt().coerceIn(170, 360)))
         }
         launch {
-            delay(45)
-            contentLift.animateTo(0f, DeloMotion.liquidSpring(stiffness = 320f))
+            delay(40)
+            contentLift.animateTo(0f, motion.liquidSpring())
         }
     }
 

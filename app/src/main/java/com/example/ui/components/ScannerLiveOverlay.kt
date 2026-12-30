@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -80,7 +79,7 @@ fun LiveDocumentEdgeOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1520, easing = DeloMotion.BreathEase),
             repeatMode = RepeatMode.Reverse
         ),
         label = "scan_shimmer_t"
@@ -283,13 +282,13 @@ fun ScannerShutterButton(
         label = "shutter_auto_progress"
     )
     val pressScale by animateFloatAsState(
-        targetValue = if (isCapturing) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        targetValue = if (isCapturing) 0.89f else 1f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f),
         label = "shutter_press_scale"
     )
     val ringColor by animateColorAsState(
         targetValue = if (smoothProgress >= 0.96f) DeloSuccess else accentColor,
-        animationSpec = tween(180),
+        animationSpec = tween(200, easing = DeloMotion.SilkEase),
         label = "shutter_ring_color"
     )
 

@@ -5,8 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -226,7 +226,12 @@ fun PdfOcrToolView(
             )
         }
 
-        AnimatedVisibility(visible = !scanAllPages) {
+        val motion = LocalDeloMotionProfile.current
+        AnimatedVisibility(
+            visible = !scanAllPages,
+            enter = DeloMotion.revealExpand(motion),
+            exit = DeloMotion.revealCollapse(motion)
+        ) {
             OutlinedTextField(
                 value = pageRangeInput,
                 onValueChange = { pageRangeInput = it },
@@ -301,8 +306,8 @@ fun PdfOcrToolView(
         // Results
         AnimatedVisibility(
             visible = ocrResult != null && !isProcessing,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = DeloMotion.revealExpand(motion),
+            exit = DeloMotion.revealCollapse(motion)
         ) {
             ocrResult?.let { res ->
                 OcrResultSection(

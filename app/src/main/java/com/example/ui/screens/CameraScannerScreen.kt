@@ -26,8 +26,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import com.example.ui.theme.DeloMotion
+import com.example.ui.theme.LocalDeloMotionProfile
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -579,7 +579,7 @@ fun CameraScannerScreen(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         scope.launch {
             shutterFlashAlpha.snapTo(0.85f)
-            shutterFlashAlpha.animateTo(0f, tween(220))
+            shutterFlashAlpha.animateTo(0f, tween(240, easing = DeloMotion.SilkEase))
         }
         capture.takePicture(
             outputOptions,
@@ -896,7 +896,12 @@ fun CameraScannerScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                 )
             }
-            AnimatedVisibility(visible = captureErrorMessage != null, enter = fadeIn(), exit = fadeOut()) {
+            val motion = LocalDeloMotionProfile.current
+            AnimatedVisibility(
+                visible = captureErrorMessage != null,
+                enter = DeloMotion.pillEnter(motion),
+                exit = DeloMotion.pillExit(motion)
+            ) {
                 captureErrorMessage?.let { msg ->
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp)) {
                         Text(
