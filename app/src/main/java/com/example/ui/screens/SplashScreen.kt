@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,8 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -249,78 +253,47 @@ fun SplashScreen(
     val palette = LocalDeloPalette.current
     val introAudio = remember { IntroAudioPlayer() }
     val timeline = remember { mutableFloatStateOf(0f) }
+    val skipped = remember { mutableStateOf(false) }
 
     DisposableEffect(introAudio) {
         onDispose { introAudio.releaseOnDispose() }
     }
 
-    LaunchedEffect(reducedEffects) {
-        val totalMs = IntroAudioPlayer.INTRO_DURATION_MS.toFloat()
-        withFrameNanos { }
-
-        val started = introAudio.prepareAndPlay(context = context)
-
-        // Wait briefly for hardware AudioFlinger output to cross 0ms so frame 0 aligns
-        // directly with the real audible sample (eliminates the ~80–180ms early-visual lead).
-        var audioStartedPlaying = false
-        if (started) {
-            val waitStart = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val pos = introAudio.currentPositionMs()
-                if (pos > 0) {
-                    audioStartedPlaying = true
-                    break
-                }
-                if ((now - waitStart) >= 350_000_000L) break
+    LaunchedEffect(reducedEffects, splashDurationMs) {
+        // Honor caller's hardware-tuned splashDurationMs so launch feels instant (no 4s audio lock).
+        val effectiveDurationMs = splashDurationMs.coerceIn(420L, 1200L).toFloat()
+        if (!reducedEffects) {
+            // Fire-and-forget intro audio without stalling frame 0 on AudioFlinger/MediaPlayer.prepare().
+            launch {
+                introAudio.prepareAndPlay(context = context)
             }
         }
 
-        val totalNanos = totalMs * 1_000_000f
+        val totalNanos = effectiveDurationMs * 1_000_000f
         val startNanos = withFrameNanos { it }
-        var lastNanos = startNanos
-        var lastAudioPosMs = if (audioStartedPlaying) introAudio.currentPositionMs().coerceAtLeast(0) else -1
-        var smoothProgress = if (lastAudioPosMs > 0) (lastAudioPosMs / totalMs).coerceIn(0f, 1f) else 0f
         var revealTriggered = false
-        timeline.floatValue = smoothProgress
 
-        while (true) {
+        while (!skipped.value) {
             val now = withFrameNanos { it }
-            val dtSec = ((now - lastNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
-            lastNanos = now
+            val progress = ((now - startNanos).coerceAtLeast(0L) / totalNanos).coerceIn(0f, 1f)
 
-            val wallProgress = ((now - startNanos).coerceAtLeast(0L) / totalNanos).coerceIn(0f, 1f)
-            val audioPosMs = introAudio.currentPositionMs()
-
-            if (audioPosMs >= 0) {
-                val rawAudio = (audioPosMs / totalMs).coerceIn(0f, 1f)
-                // Smoothly advance at exact 120Hz cadence while staying strictly locked to real audio ms
-                val predicted = smoothProgress + (dtSec * 1000f / totalMs)
-                smoothProgress = if (audioPosMs != lastAudioPosMs) {
-                    lastAudioPosMs = audioPosMs
-                    // Pull firmly toward hardware audio position (never run >25ms ahead of speaker!)
-                    maxOf(smoothProgress, rawAudio * 0.78f + predicted * 0.22f)
-                } else {
-                    maxOf(smoothProgress, predicted.coerceAtMost(rawAudio + 0.012f))
-                }.coerceIn(0f, 1f)
-            } else {
-                // Silent/Vibrate mode or post-completion tail fallback
-                smoothProgress = maxOf(smoothProgress, wallProgress)
-            }
-
-            if (!revealTriggered && smoothProgress >= 0.875f) {
+            if (!revealTriggered && progress >= 0.78f) {
                 revealTriggered = true
                 onRevealStart()
             }
 
-            timeline.floatValue = smoothProgress
-            if (smoothProgress >= 0.999f || wallProgress >= 1.04f) break
+            timeline.floatValue = progress
+            if (progress >= 0.999f) break
         }
         if (!revealTriggered) {
             onRevealStart()
         }
         timeline.floatValue = 1f
-        introAudio.allowTailToFinish()
+        if (!skipped.value && !reducedEffects) {
+            introAudio.allowTailToFinish()
+        } else {
+            introAudio.release()
+        }
         onFinished()
     }
 
@@ -348,7 +321,13 @@ fun SplashScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(stageBrush),
+            .background(stageBrush)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            ) {
+                skipped.value = true
+            },
         contentAlignment = Alignment.Center
     ) {
         val adaptive = rememberDeloAdaptiveLayout(maxWidth, maxHeight)

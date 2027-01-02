@@ -82,7 +82,6 @@ import com.example.domain.model.GlassSurfaceStyle
 import com.example.domain.model.PdfDocument
 import com.example.engine.PdfRenderCache
 import com.example.ui.theme.LocalDeloCardCornerDp
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloGlassStyle
 import com.example.ui.theme.LocalDeloPalette
 import java.text.DateFormat
@@ -192,8 +191,7 @@ fun PdfThumbnailBox(
         alphaAnim?.animateTo(1f, animationSpec = tween(durationMillis = 140))
     }
 
-    val isDark = LocalDeloDarkTheme.current
-    val thumbBorderColor = if (isDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+    val thumbBorderColor = Color.White.copy(alpha = 0.14f)
 
     Box(
         modifier = modifier
@@ -234,7 +232,7 @@ fun PdfThumbnailBox(
                     else -> "PDF"
                 },
                 tint = when {
-                    doc.isPasswordProtected -> if (isDark) LockedBadgeFgDark else LockedBadgeRed
+                    doc.isPasswordProtected -> LockedBadgeFgDark
                     doc.isCorrupted -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.primary
                 },
@@ -357,28 +355,20 @@ internal fun PdfRowContainer(
     shape: RoundedCornerShape = RoundedCornerShape(LocalDeloCardCornerDp.current),
     content: @Composable () -> Unit
 ) {
-    val isDark = LocalDeloDarkTheme.current
     val palette = LocalDeloPalette.current
     val glassStyle = LocalDeloGlassStyle.current
     val isCrystal = glassStyle == GlassSurfaceStyle.CRYSTAL
     val isMatte = glassStyle == GlassSurfaceStyle.MATTE
     val fill = when {
-        selected && isDark -> palette.darkCardSelected
-        selected -> palette.lightCardSelected
-        isDark -> palette.darkCardFill.copy(alpha = if (isMatte) 1f else if (isCrystal) 0.86f else 0.94f)
-        else -> palette.lightCardFill
+        selected -> palette.darkCardSelected
+        else -> palette.darkCardFill.copy(alpha = if (isMatte) 1f else if (isCrystal) 0.86f else 0.94f)
     }
     val borderColor = when {
         selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-        isCrystal -> MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.36f else 0.32f)
-        isDark -> palette.darkCardBorder
-        else -> palette.lightCardBorder
+        isCrystal -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.36f)
+        else -> palette.darkCardBorder
     }
-    val glintTint = if (isDark) {
-        Color.White.copy(alpha = if (isCrystal) 0.18f else 0.10f)
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = if (isCrystal) 0.14f else 0.08f)
-    }
+    val glintTint = Color.White.copy(alpha = if (isCrystal) 0.18f else 0.10f)
     Box(
         modifier = modifier
             .clip(shape)
@@ -426,7 +416,6 @@ fun PdfListItemCard(
     isScrollInProgress: () -> Boolean = { false },
     waitForScrollSettle: (suspend () -> Unit)? = null
 ) {
-    val isDark = LocalDeloDarkTheme.current
     PdfRowContainer(
         selected = isSelected,
         onClick = onClick,
@@ -482,7 +471,7 @@ fun PdfListItemCard(
                         Icon(
                             imageVector = Icons.Filled.Star,
                             contentDescription = "Favorite",
-                            tint = if (isDark) StarAmberDark else StarAmberLight,
+                            tint = StarAmberDark,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -499,12 +488,12 @@ fun PdfListItemCard(
                         else -> "Lock"
                     }
                     val badgeBg = if (doc.isPasswordProtected) {
-                        LockedBadgeRed.copy(alpha = if (isDark) 0.22f else 0.12f)
+                        LockedBadgeRed.copy(alpha = 0.22f)
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                     }
                     val badgeFg = if (doc.isPasswordProtected) {
-                        if (isDark) LockedBadgeFgDark else LockedBadgeRed
+                        LockedBadgeFgDark
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     }

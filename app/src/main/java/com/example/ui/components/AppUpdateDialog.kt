@@ -1,46 +1,21 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Security
@@ -53,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,15 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -88,9 +53,6 @@ import com.example.ui.theme.LocalDeloMotionProfile
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 @Composable
 fun AppUpdateDialog(
@@ -290,20 +252,37 @@ fun AppUpdateDialog(
 
                         is ApkDownloadState.Downloading -> {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ShimmerUpdateProgressBar(progress = state.progress)
                                 val progress = state.progress
-                                val label = if (progress != null) {
-                                    val pct = (progress * 100f).toInt().coerceIn(0, 100)
-                                    "$pct% • ${AppUpdateInstaller.formatBytes(state.downloadedBytes)} / ${AppUpdateInstaller.formatBytes(state.totalBytes)}"
+                                val pctText = if (progress != null) {
+                                    "${(progress * 100f).toInt().coerceIn(0, 100)}%"
                                 } else {
-                                    "${AppUpdateInstaller.formatBytes(state.downloadedBytes)} downloaded…"
+                                    "Pending…"
                                 }
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
+                                val sizeText = if (progress != null && state.totalBytes > 0L) {
+                                    "${AppUpdateInstaller.formatBytes(state.downloadedBytes)} of ${AppUpdateInstaller.formatBytes(state.totalBytes)}"
+                                } else {
+                                    "${AppUpdateInstaller.formatBytes(state.downloadedBytes)} downloaded"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = pctText,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = sizeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                DeloShimmerBar(
+                                    progress = progress,
+                                    height = 8.dp,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -460,292 +439,18 @@ fun AppUpdateDialog(
 
 @Composable
 private fun UpdateHeroVisual(state: ApkDownloadState) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val errorColor = MaterialTheme.colorScheme.error
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-
-    val isActiveProgress = state is ApkDownloadState.Downloading || state is ApkDownloadState.NeedsInstallPermission
-    val spinAngle: Float
-    val pulseScale: Float
-    if (isActiveProgress) {
-        val infinite = rememberInfiniteTransition(label = "update_hero_loop")
-        val animSpin by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "update_orbit_spin"
-        )
-        val animPulse by infinite.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1420, easing = DeloMotion.BreathEase),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "update_pulse"
-        )
-        spinAngle = animSpin
-        pulseScale = animPulse
-    } else {
-        spinAngle = 0f
-        pulseScale = 1f
-    }
-
-    val burstProgress = remember { Animatable(0f) }
-    val errorShake = remember { Animatable(0f) }
-    val animatedArcProgress by animateFloatAsState(
-        targetValue = if (state is ApkDownloadState.Downloading) (state.progress ?: 0.25f) else 0f,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 280f),
-        label = "update_arc_progress"
-    )
-
-    LaunchedEffect(state::class) {
-        when (state) {
-            is ApkDownloadState.ReadyToInstall -> {
-                burstProgress.snapTo(0f)
-                burstProgress.animateTo(1f, animationSpec = tween(720, easing = DeloMotion.SilkEase))
-            }
-            is ApkDownloadState.Error -> {
-                errorShake.snapTo(0f)
-                for (target in listOf(-9f, 9f, -5.5f, 5.5f, -2f, 0f)) {
-                    errorShake.animateTo(target, tween(65, easing = DeloMotion.AppleEase))
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .size(84.dp)
-            .graphicsLayer { translationX = errorShake.value },
-        contentAlignment = Alignment.Center
+    PlayStoreProgressRing(
+        progress = (state as? ApkDownloadState.Downloading)?.progress,
+        isActive = state is ApkDownloadState.Downloading,
+        isComplete = state is ApkDownloadState.ReadyToInstall,
+        isWarning = state is ApkDownloadState.NeedsInstallPermission,
+        isError = state is ApkDownloadState.Error,
+        size = 92.dp,
+        strokeWidth = 4.5.dp
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val maxR = size.minDimension / 2f
-
-            when (state) {
-                ApkDownloadState.Idle -> {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(primary.copy(alpha = 0.20f), secondary.copy(alpha = 0.06f), Color.Transparent),
-                            center = center,
-                            radius = maxR
-                        ),
-                        radius = maxR,
-                        center = center
-                    )
-                    drawCircle(
-                        color = primary.copy(alpha = 0.14f),
-                        radius = maxR * 0.66f,
-                        center = center
-                    )
-                }
-
-                is ApkDownloadState.Downloading -> {
-                    val strokeW = 5.dp.toPx()
-                    val inset = strokeW / 2f + 2.dp.toPx()
-                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                    val topLeft = Offset(inset, inset)
-
-                    drawArc(
-                        color = trackColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                    )
-                    if (state.progress != null) {
-                        drawArc(
-                            brush = Brush.sweepGradient(listOf(primary, secondary, primary), center = center),
-                            startAngle = -90f,
-                            sweepAngle = (animatedArcProgress * 360f).coerceIn(10f, 360f),
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                        )
-                    } else {
-                        rotate(degrees = spinAngle, pivot = center) {
-                            drawArc(
-                                brush = Brush.sweepGradient(listOf(Color.Transparent, secondary, primary), center = center),
-                                startAngle = 0f,
-                                sweepAngle = 220f,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                    drawCircle(
-                        color = primary.copy(alpha = 0.14f),
-                        radius = maxR * 0.62f,
-                        center = center
-                    )
-                }
-
-                is ApkDownloadState.NeedsInstallPermission -> {
-                    val wave1 = pulseScale.coerceIn(0.85f, 1.15f)
-                    drawCircle(
-                        color = secondary.copy(alpha = 0.16f),
-                        radius = maxR * 0.88f * wave1,
-                        center = center,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawCircle(
-                        color = primary.copy(alpha = 0.18f),
-                        radius = maxR * 0.64f,
-                        center = center
-                    )
-                }
-
-                is ApkDownloadState.ReadyToInstall -> {
-                    val p = burstProgress.value.coerceIn(0f, 1f)
-                    if (p < 1f) {
-                        drawCircle(
-                            color = primary.copy(alpha = (1f - p) * 0.55f),
-                            radius = maxR * (0.45f + p * 0.55f),
-                            center = center,
-                            style = Stroke(width = (1f - p) * 6.dp.toPx() + 1.dp.toPx())
-                        )
-                    }
-                    drawCircle(
-                        color = primary.copy(alpha = 0.18f),
-                        radius = maxR * 0.68f,
-                        center = center
-                    )
-                }
-
-                is ApkDownloadState.Error -> {
-                    drawCircle(
-                        color = errorColor.copy(alpha = 0.16f),
-                        radius = maxR * 0.66f,
-                        center = center
-                    )
-                }
-            }
-        }
-
-        AnimatedContent(
-            targetState = state,
-            contentKey = { it::class },
-            transitionSpec = { DeloMotion.iconCrossfadeSpec() },
-            label = "update_hero_icon"
-        ) { target ->
-            when (target) {
-                ApkDownloadState.Idle -> Icon(
-                    imageVector = Icons.Filled.RocketLaunch,
-                    contentDescription = null,
-                    tint = primary,
-                    modifier = Modifier.size(30.dp)
-                )
-                is ApkDownloadState.Downloading -> Icon(
-                    imageVector = Icons.Filled.ArrowDownward,
-                    contentDescription = null,
-                    tint = primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                is ApkDownloadState.NeedsInstallPermission -> Icon(
-                    imageVector = Icons.Filled.Security,
-                    contentDescription = null,
-                    tint = secondary,
-                    modifier = Modifier.size(30.dp)
-                )
-                is ApkDownloadState.ReadyToInstall -> Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = primary,
-                    modifier = Modifier.size(34.dp)
-                )
-                is ApkDownloadState.Error -> Icon(
-                    imageVector = Icons.Filled.ErrorOutline,
-                    contentDescription = null,
-                    tint = errorColor,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShimmerUpdateProgressBar(
-    progress: Float?,
-    modifier: Modifier = Modifier
-) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-
-    val animatedProgress by animateFloatAsState(
-        targetValue = (progress ?: 0f).coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 260f),
-        label = "bar_progress"
-    )
-    val infinite = rememberInfiniteTransition(label = "bar_shimmer")
-    val shimmerOffset by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bar_shimmer_x"
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(10.dp)
-            .clip(CircleShape)
-            .background(track)
-    ) {
-        if (progress != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedProgress.coerceAtLeast(0.03f))
-                    .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(primary, secondary)))
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val startX = size.width * shimmerOffset
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.45f),
-                                Color.Transparent
-                            ),
-                            startX = startX - size.width * 0.25f,
-                            endX = startX + size.width * 0.25f
-                        )
-                    )
-                }
-            }
-        } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val segW = size.width * 0.36f
-                val left = (size.width + segW) * shimmerOffset.coerceIn(-0.35f, 1.35f) - segW
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(primary.copy(alpha = 0.3f), primary, secondary, secondary.copy(alpha = 0.3f)),
-                        startX = left,
-                        endX = left + segW
-                    ),
-                    topLeft = Offset(left, 0f),
-                    size = Size(segW, size.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
-                )
-            }
-        }
+        DeloCraftBlueprintLogo(
+            modifier = Modifier.fillMaxSize(),
+            contentDescription = "DeloCraft update icon"
+        )
     }
 }

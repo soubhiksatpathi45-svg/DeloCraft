@@ -189,7 +189,7 @@ fun PdfOcrToolView(
                     )
                     Text(
                         text = if (doc != null) {
-                            "${doc.pageCount.coerceAtLeast(1)} page(s) · 100% offline ML Kit OCR"
+                            "${doc.pageCount.coerceAtLeast(1)} page(s) · On-device ML Kit OCR"
                         } else {
                             "Tap to pick any scanned or text PDF"
                         },
@@ -454,7 +454,7 @@ fun ReaderOcrBottomSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "On-device ML Kit · Stays offline",
+                            text = "On-device ML Kit · Private",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -673,7 +673,7 @@ private fun OcrResultSection(
             ) {
                 Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Translate Extracted Text Offline")
+                Text("Translate Extracted Text")
             }
         }
 

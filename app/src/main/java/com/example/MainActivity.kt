@@ -132,7 +132,6 @@ class MainActivity : ComponentActivity() {
             }
 
             DeloCraftTheme(
-                themeMode = prefs.themeMode,
                 colorPalette = prefs.colorPalette,
                 motionStyle = prefs.motionStyle,
                 glassSurfaceStyle = prefs.glassSurfaceStyle,
@@ -141,12 +140,14 @@ class MainActivity : ComponentActivity() {
                 reducedGlassEffects = profile.reducedGlassEffects
             ) {
                 val navController = rememberNavController()
-                val safePopBackStack: () -> Unit = {
-                    val entry = navController.currentBackStackEntry
-                    if (entry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
-                        navController.previousBackStackEntry != null
-                    ) {
-                        navController.popBackStack()
+                val safePopBackStack: () -> Unit = remember(navController) {
+                    {
+                        val entry = navController.currentBackStackEntry
+                        if (entry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
+                            navController.previousBackStackEntry != null
+                        ) {
+                            navController.popBackStack()
+                        }
                     }
                 }
                 val navMs = profile.navTransitionDurationMs
@@ -182,7 +183,7 @@ class MainActivity : ComponentActivity() {
                         revealProgress.animateTo(
                             targetValue = 1f,
                             animationSpec = tween(
-                                durationMillis = if (profile.reducedGlassEffects) 360 else 640,
+                                durationMillis = if (profile.reducedGlassEffects) 200 else 340,
                                 easing = silkEase
                             )
                         )
@@ -233,8 +234,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val activeMotionProfile = com.example.ui.theme.LocalDeloMotionProfile.current
-                val smoothNavMs = (navMs * activeMotionProfile.navDurationMultiplier).toInt().coerceIn(190, 560)
-                val popMs = (smoothNavMs * 0.90f).toInt()
+                val smoothNavMs = (navMs * activeMotionProfile.navDurationMultiplier).toInt().coerceIn(150, 240)
+                val popMs = (smoothNavMs * 0.85f).toInt().coerceAtLeast(130)
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Main UI pre-warmed beneath the intro overlay for zero-hitch editorial reveal
@@ -261,24 +262,20 @@ class MainActivity : ComponentActivity() {
                             navController = navController,
                             startDestination = startDestination,
                             enterTransition = {
-                                fadeIn(tween((smoothNavMs * 0.72f).toInt(), delayMillis = (smoothNavMs * 0.12f).toInt(), easing = DeloMotion.SilkEase)) +
-                                    slideInHorizontally(tween(smoothNavMs, easing = DeloMotion.EmphasizedDecel)) { it / 8 } +
-                                    scaleIn(tween(smoothNavMs, easing = DeloMotion.EmphasizedDecel), initialScale = 0.985f)
+                                fadeIn(tween((smoothNavMs * 0.75f).toInt(), easing = DeloMotion.SilkEase)) +
+                                    slideInHorizontally(tween(smoothNavMs, easing = DeloMotion.EmphasizedDecel)) { it / 10 }
                             },
                             exitTransition = {
-                                fadeOut(tween((smoothNavMs * 0.34f).toInt(), easing = appleLaunchEase)) +
-                                    slideOutHorizontally(tween((smoothNavMs * 0.62f).toInt(), easing = appleLaunchEase)) { -it / 16 } +
-                                    scaleOut(tween((smoothNavMs * 0.62f).toInt(), easing = appleLaunchEase), targetScale = 0.97f)
+                                fadeOut(tween((smoothNavMs * 0.42f).toInt(), easing = appleLaunchEase)) +
+                                    slideOutHorizontally(tween((smoothNavMs * 0.70f).toInt(), easing = appleLaunchEase)) { -it / 18 }
                             },
                             popEnterTransition = {
-                                fadeIn(tween((popMs * 0.72f).toInt(), delayMillis = (popMs * 0.10f).toInt(), easing = DeloMotion.SilkEase)) +
-                                    slideInHorizontally(tween(popMs, easing = DeloMotion.EmphasizedDecel)) { -it / 12 } +
-                                    scaleIn(tween(popMs, easing = DeloMotion.EmphasizedDecel), initialScale = 0.97f)
+                                fadeIn(tween((popMs * 0.75f).toInt(), easing = DeloMotion.SilkEase)) +
+                                    slideInHorizontally(tween(popMs, easing = DeloMotion.EmphasizedDecel)) { -it / 14 }
                             },
                             popExitTransition = {
-                                fadeOut(tween((popMs * 0.34f).toInt(), easing = appleLaunchEase)) +
-                                    slideOutHorizontally(tween((popMs * 0.62f).toInt(), easing = appleLaunchEase)) { it / 10 } +
-                                    scaleOut(tween((popMs * 0.62f).toInt(), easing = appleLaunchEase), targetScale = 0.985f)
+                                fadeOut(tween((popMs * 0.42f).toInt(), easing = appleLaunchEase)) +
+                                    slideOutHorizontally(tween((popMs * 0.70f).toInt(), easing = appleLaunchEase)) { it / 12 }
                             }
                         ) {
                             composable<DeloRoute.PermissionGate> {

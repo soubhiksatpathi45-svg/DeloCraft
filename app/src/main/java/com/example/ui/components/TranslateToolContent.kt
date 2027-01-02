@@ -221,7 +221,7 @@ fun DocumentTranslateToolView(
                 ).onSuccess { translated ->
                     result = translated
                     refreshDownloaded()
-                    onMessage("Translated offline to ${OfflineTranslationEngine.languageLabel(translated.targetLanguageCode)}.")
+                    onMessage("Translated to ${OfflineTranslationEngine.languageLabel(translated.targetLanguageCode)}.")
                 }.onFailure { err ->
                     if (err is CancellationException) throw err
                     onMessage(err.message ?: "Translation failed. Download the language pack while online once.")
@@ -352,7 +352,7 @@ fun DocumentTranslateToolView(
                         )
                         Text(
                             text = if (doc != null) {
-                                "${doc.pageCount.coerceAtLeast(1)} page(s) · 100% offline after pack download"
+                                "${doc.pageCount.coerceAtLeast(1)} page(s) · Runs on device after download"
                             } else {
                                 "Reads scanned & digital PDFs on-device"
                             },
@@ -411,7 +411,7 @@ fun DocumentTranslateToolView(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Each offline language pack is ~${OfflineTranslationEngine.APPROX_PACK_SIZE_MB} MB",
+                    text = "Each language pack is ~${OfflineTranslationEngine.APPROX_PACK_SIZE_MB} MB",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -700,7 +700,7 @@ fun ReaderTranslateBottomSheet(
                     Icon(Icons.Filled.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column {
                         Text(
-                            text = "Translate Offline",
+                            text = "Translate",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1051,7 +1051,7 @@ fun LanguagePickerDialog(
                     com.example.engine.TranslationLanguageOption(
                         OfflineTranslationEngine.AUTO_DETECT_CODE,
                         "Auto-Detect",
-                        "Offline Language ID"
+                        "Auto Language ID"
                     )
                 )
             }
@@ -1114,7 +1114,7 @@ fun LanguagePickerDialog(
                             if (isDownloaded) {
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Ready offline",
+                                    contentDescription = "Ready on device",
                                     tint = DeloSuccess,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1170,7 +1170,7 @@ fun OfflineAiModelsDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Offline AI Models")
+                Text("Language Packs")
                 Text(
                     text = if (isLoading) "Checking cached packs…"
                     else "Estimated storage: ~$estMb MB",
@@ -1191,7 +1191,7 @@ fun OfflineAiModelsDialog(
                 }
             } else if (translateCodes.isEmpty() && inkTags.isEmpty()) {
                 Text(
-                    text = "No extra packs downloaded yet. Translation and Handwriting packs download automatically once when you first use a language, then work 100% offline.",
+                    text = "No extra packs downloaded yet. Translation and Handwriting packs download automatically once when you first use a language, then run privately on your device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

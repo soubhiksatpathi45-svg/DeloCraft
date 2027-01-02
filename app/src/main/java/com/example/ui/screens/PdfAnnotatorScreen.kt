@@ -80,6 +80,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -120,7 +121,6 @@ import com.example.domain.model.PdfTextAnnotation
 import com.example.domain.model.SavedSignature
 import com.example.ui.components.PasswordPromptDialog
 import com.example.engine.SecurityCryptoEngine
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -200,7 +200,18 @@ fun PdfAnnotatorScreen(
     val undoStack = remember { mutableStateListOf<AnnotatorUndoOp>() }
     val redoStack = remember { mutableStateListOf<AnnotatorUndoOp>() }
 
-    var activePoints by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    val activePoints = remember { ArrayList<NormalizedPoint>(64) }
+    var activePointCount by remember { mutableIntStateOf(0) }
+    val scratchPath = remember { androidx.compose.ui.graphics.Path() }
+    val pageStrokes by remember(currentPage) {
+        derivedStateOf { strokes.filter { it.pageIndex == currentPage } }
+    }
+    val pageTexts by remember(currentPage) {
+        derivedStateOf { texts.filter { it.pageIndex == currentPage } }
+    }
+    val pageSigs by remember(currentPage) {
+        derivedStateOf { sigPlacements.filter { it.pageIndex == currentPage } }
+    }
     var editingTextDialog by remember { mutableStateOf<PdfTextAnnotation?>(null) }
     var showSignatureVaultSheet by remember { mutableStateOf(false) }
     var hasOpenedInitialSigSheet by remember { mutableStateOf(false) }
@@ -380,14 +391,13 @@ fun PdfAnnotatorScreen(
         }
     }
 
-    val isDark = LocalDeloDarkTheme.current
     val palette = LocalDeloPalette.current
     val scheme = MaterialTheme.colorScheme
-    val canvasDesk = if (isDark) palette.darkBgMid else scheme.background
-    val chromeBg = palette.cardFill(isDark)
+    val canvasDesk = palette.darkBgMid
+    val chromeBg = palette.darkCardFill
     val chromeFg = scheme.onSurface
     val chromeMuted = scheme.onSurfaceVariant
-    val activeSwatchRing = if (isDark) scheme.tertiary else scheme.primary
+    val activeSwatchRing = scheme.tertiary
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -458,10 +468,6 @@ fun PdfAnnotatorScreen(
                                 .fillMaxSize()
                                 .onSizeChanged { canvasSize = it }
                                 .background(Color.White)
-                                .then(
-                                    if (!isDark) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    else Modifier
-                                )
                         ) {
                             val pageImage = remember(bmp) {
                                 bmp.takeIf { !it.isRecycled }?.asImageBitmap()
@@ -506,7 +512,9 @@ fun PdfAnnotatorScreen(
                                                     if (activeTool == AnnotatorTool.ERASER) {
                                                         eraseNear(pt, currentPage, strokes, undoStack, redoStack)
                                                     } else {
-                                                        activePoints = listOf(pt)
+                                                        activePoints.clear()
+                                                        activePoints.add(pt)
+                                                        activePointCount = 1
                                                     }
                                                 },
                                                 onDrag = { change, _ ->
@@ -519,14 +527,15 @@ fun PdfAnnotatorScreen(
                                                     if (activeTool == AnnotatorTool.ERASER) {
                                                         eraseNear(pt, currentPage, strokes, undoStack, redoStack)
                                                     } else {
-                                                        activePoints = activePoints + pt
+                                                        activePoints.add(pt)
+                                                        activePointCount = activePoints.size
                                                     }
                                                 },
                                                 onDragEnd = {
                                                     if (activePoints.isNotEmpty() && activeTool != AnnotatorTool.ERASER) {
                                                         val isHighlight = activeTool == AnnotatorTool.HIGHLIGHTER
                                                         val d = DoodlePath(
-                                                            points = activePoints,
+                                                            points = activePoints.toList(),
                                                             colorArgb = if (isHighlight) highlightColor else penColor,
                                                             strokeWidthNorm = if (isHighlight) strokeWidthNorm * 3.2f else strokeWidthNorm,
                                                             alpha = if (isHighlight) 0.38f else penOpacity,
@@ -541,33 +550,34 @@ fun PdfAnnotatorScreen(
                                                         undoStack.add(AnnotatorUndoOp.AddStroke(entry))
                                                         redoStack.clear()
                                                     }
-                                                    activePoints = emptyList()
+                                                    activePoints.clear()
+                                                    activePointCount = 0
                                                 },
-                                                onDragCancel = { activePoints = emptyList() }
+                                                onDragCancel = {
+                                                    activePoints.clear()
+                                                    activePointCount = 0
+                                                }
                                             )
                                         }
                                     }
                             ) {
-                                val pageStrokes = strokes.filter { it.pageIndex == currentPage }
                                 for (entry in pageStrokes) {
-                                    drawDoodleInCanvas(entry.stroke)
+                                    drawDoodleInCanvas(entry.stroke, scratchPath)
                                 }
-                                if (activePoints.isNotEmpty()) {
+                                if (activePointCount > 0 && activePoints.isNotEmpty()) {
                                     val isHighlight = activeTool == AnnotatorTool.HIGHLIGHTER
-                                    drawDoodleInCanvas(
-                                        DoodlePath(
-                                            points = activePoints,
-                                            colorArgb = if (isHighlight) highlightColor else penColor,
-                                            strokeWidthNorm = if (isHighlight) strokeWidthNorm * 3.2f else strokeWidthNorm,
-                                            alpha = if (isHighlight) 0.38f else penOpacity,
-                                            isHighlighter = isHighlight
-                                        )
+                                    drawDoodlePointsInCanvas(
+                                        points = activePoints,
+                                        colorArgb = if (isHighlight) highlightColor else penColor,
+                                        strokeWidthNorm = if (isHighlight) strokeWidthNorm * 3.2f else strokeWidthNorm,
+                                        alpha = if (isHighlight) 0.38f else penOpacity,
+                                        scratchPath = scratchPath
                                     )
                                 }
                             }
 
                             // Draggable Text Annotations
-                            texts.filter { it.pageIndex == currentPage }.forEach { txt ->
+                            pageTexts.forEach { txt ->
                                 val xPx = (txt.xNorm * canvasSize.width).roundToInt()
                                 val yPx = (txt.yNorm * canvasSize.height).roundToInt()
                                 val borderAccent = MaterialTheme.colorScheme.primary
@@ -621,7 +631,7 @@ fun PdfAnnotatorScreen(
                             // Draggable Signature Placements
                             val densityPx = androidx.compose.ui.platform.LocalDensity.current.density
                             val sigBorderColor = MaterialTheme.colorScheme.primary
-                            sigPlacements.filter { it.pageIndex == currentPage }.forEach { sig ->
+                            pageSigs.forEach { sig ->
                                 androidx.compose.runtime.key(sig.id) {
                                     val sigBmp by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, sig.imagePath) {
                                         value = withContext(Dispatchers.IO) {
@@ -690,8 +700,7 @@ fun PdfAnnotatorScreen(
                         ) {
                             Surface(
                                 color = chromeBg.copy(alpha = 0.94f),
-                                shadowElevation = if (isDark) 0.dp else 4.dp,
-                                border = if (!isDark) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                                shadowElevation = 0.dp,
                                 shape = RoundedCornerShape(20.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -731,10 +740,8 @@ fun PdfAnnotatorScreen(
                 Surface(
                     color = chromeBg,
                     contentColor = chromeFg,
-                    shadowElevation = if (isDark) 0.dp else 6.dp,
-                    modifier = mod.then(
-                        if (!isDark) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant) else Modifier
-                    )
+                    shadowElevation = 0.dp,
+                    modifier = mod
                 ) {
                     Column(
                         modifier = Modifier
@@ -955,7 +962,7 @@ fun PdfAnnotatorScreen(
         ModalBottomSheet(
             onDismissRequest = { showSignatureVaultSheet = false },
             sheetState = vaultSheetState,
-            containerColor = palette.cardFill(isDark),
+            containerColor = palette.darkCardFill,
             contentColor = scheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
             modifier = Modifier.statusBarsPadding()
@@ -1307,27 +1314,49 @@ private fun SignaturePadDialog(
     )
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDoodleInCanvas(d: DoodlePath) {
-    if (d.points.isEmpty()) return
-    val strokeW = (d.strokeWidthNorm * min(size.width, size.height)).coerceAtLeast(2f)
-    val color = Color(d.colorArgb).copy(alpha = d.alpha)
-    if (d.points.size == 1) {
-        drawCircle(color, strokeW / 2f, Offset(d.points[0].x * size.width, d.points[0].y * size.height))
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDoodleInCanvas(
+    d: DoodlePath,
+    scratchPath: androidx.compose.ui.graphics.Path
+) {
+    drawDoodlePointsInCanvas(
+        points = d.points,
+        colorArgb = d.colorArgb,
+        strokeWidthNorm = d.strokeWidthNorm,
+        alpha = d.alpha,
+        scratchPath = scratchPath
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDoodlePointsInCanvas(
+    points: List<NormalizedPoint>,
+    colorArgb: Long,
+    strokeWidthNorm: Float,
+    alpha: Float,
+    scratchPath: androidx.compose.ui.graphics.Path
+) {
+    val count = points.size
+    if (count == 0) return
+    val strokeW = (strokeWidthNorm * min(size.width, size.height)).coerceAtLeast(2f)
+    val color = Color(colorArgb).copy(alpha = alpha)
+    if (count == 1) {
+        drawCircle(color, strokeW / 2f, Offset(points[0].x * size.width, points[0].y * size.height))
         return
     }
-    val path = androidx.compose.ui.graphics.Path().apply {
-        moveTo(d.points[0].x * size.width, d.points[0].y * size.height)
-        for (i in 1 until d.points.size) {
-            val prev = d.points[i - 1]
-            val curr = d.points[i]
-            val mx = ((prev.x + curr.x) * 0.5f) * size.width
-            val my = ((prev.y + curr.y) * 0.5f) * size.height
-            quadraticTo(prev.x * size.width, prev.y * size.height, mx, my)
-        }
-        lineTo(d.points.last().x * size.width, d.points.last().y * size.height)
+    scratchPath.rewind()
+    val w = size.width
+    val h = size.height
+    scratchPath.moveTo(points[0].x * w, points[0].y * h)
+    for (i in 1 until count) {
+        val prev = points[i - 1]
+        val curr = points[i]
+        val mx = ((prev.x + curr.x) * 0.5f) * w
+        val my = ((prev.y + curr.y) * 0.5f) * h
+        scratchPath.quadraticTo(prev.x * w, prev.y * h, mx, my)
     }
+    val last = points[count - 1]
+    scratchPath.lineTo(last.x * w, last.y * h)
     drawPath(
-        path = path,
+        path = scratchPath,
         color = color,
         style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
@@ -1340,10 +1369,20 @@ private fun eraseNear(
     undoStack: MutableList<AnnotatorUndoOp>,
     redoStack: MutableList<AnnotatorUndoOp>
 ) {
+    val thresholdSq = 0.045f * 0.045f
     val hit = strokes.firstOrNull { entry ->
-        entry.pageIndex == pageIndex && entry.stroke.points.any { p ->
-            hypot(p.x - pt.x, p.y - pt.y) < 0.045f
+        if (entry.pageIndex != pageIndex) return@firstOrNull false
+        val pts = entry.stroke.points
+        var found = false
+        for (i in 0 until pts.size) {
+            val dx = pts[i].x - pt.x
+            val dy = pts[i].y - pt.y
+            if (dx * dx + dy * dy < thresholdSq) {
+                found = true
+                break
+            }
         }
+        found
     }
     if (hit != null) {
         strokes.remove(hit)

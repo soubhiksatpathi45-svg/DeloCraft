@@ -63,10 +63,11 @@ import com.example.domain.model.ColorPalette
 import com.example.domain.model.CornerStyle
 import com.example.domain.model.GlassSurfaceStyle
 import com.example.domain.model.MotionStyle
+import androidx.compose.runtime.DisposableEffect
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.theme.LocalDeloPalette
+import com.example.ui.theme.LocalReducedGlassEffects
 import com.example.ui.theme.profile
 import com.example.ui.theme.spec
 import kotlinx.coroutines.Job
@@ -91,9 +92,9 @@ fun ColorMotionLabCard(
     onToggleAmbientGlow: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalDeloDarkTheme.current
     val motion = LocalDeloMotionProfile.current
     val palette = LocalDeloPalette.current
+    val reducedEffects = LocalReducedGlassEffects.current
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
 
@@ -102,6 +103,10 @@ fun ColorMotionLabCard(
     val glintX = remember { Animatable(-0.6f) }
     val stackElevation = remember { Animatable(0f) }
     val previewJobHolder = remember { arrayOfNulls<Job>(1) }
+
+    DisposableEffect(Unit) {
+        onDispose { previewJobHolder[0]?.cancel() }
+    }
 
     val previewSheetCorner by animateDpAsState(
         targetValue = when (selectedCornerStyle) {
@@ -187,7 +192,7 @@ fun ColorMotionLabCard(
                     PaletteSwatchItem(
                         palette = option,
                         selected = option == selectedPalette,
-                        isDark = isDark,
+                        reducedEffects = reducedEffects,
                         onClick = {
                             onSelectPalette(option)
                             playPreview()
@@ -321,18 +326,17 @@ fun ColorMotionLabCard(
 
             // Architectural 3-Sheet PDF Folio Choreography Stage
             val stageBg by animateColorAsState(
-                targetValue = if (isDark) selectedPalette.spec().stageAbyss else scheme.surfaceContainerLow,
-                animationSpec = tween(motion.colorTransitionMs, easing = DeloMotion.SilkEase),
+                targetValue = selectedPalette.spec().stageAbyss,
+                animationSpec = tween(if (reducedEffects) 0 else motion.colorTransitionMs, easing = DeloMotion.SilkEase),
                 label = "lab_stage_bg"
             )
             val stageHighlight by animateColorAsState(
                 targetValue = when {
                     selectedGlassStyle == GlassSurfaceStyle.MATTE -> stageBg
                     !ambientGlowEnabled -> stageBg
-                    isDark -> selectedPalette.spec().stageCore
-                    else -> scheme.primaryContainer
+                    else -> selectedPalette.spec().stageCore
                 },
-                animationSpec = tween(motion.colorTransitionMs, easing = DeloMotion.SilkEase),
+                animationSpec = tween(if (reducedEffects) 0 else motion.colorTransitionMs, easing = DeloMotion.SilkEase),
                 label = "lab_stage_hi"
             )
 
@@ -362,7 +366,7 @@ fun ColorMotionLabCard(
             ) {
                 // Fine editorial baseline grid
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val lineColor = (if (isDark) Color.White else scheme.onSurface).copy(alpha = 0.045f)
+                    val lineColor = Color.White.copy(alpha = 0.045f)
                     val step = 28.dp.toPx()
                     var x = step
                     while (x < size.width) {
@@ -410,7 +414,7 @@ fun ColorMotionLabCard(
 
                             // Rear sheet
                             FolioMiniSheet(
-                                fillColor = scheme.secondary.copy(alpha = if (isDark) 0.55f else 0.72f),
+                                fillColor = scheme.secondary.copy(alpha = 0.55f),
                                 borderColor = scheme.tertiary.copy(alpha = 0.40f),
                                 corner = previewSheetCorner,
                                 modifier = Modifier
@@ -426,7 +430,7 @@ fun ColorMotionLabCard(
 
                             // Middle sheet
                             FolioMiniSheet(
-                                fillColor = scheme.primary.copy(alpha = if (isDark) 0.80f else 0.85f),
+                                fillColor = scheme.primary.copy(alpha = 0.80f),
                                 borderColor = scheme.tertiary.copy(alpha = 0.55f),
                                 corner = previewSheetCorner,
                                 modifier = Modifier
@@ -450,7 +454,7 @@ fun ColorMotionLabCard(
                                         scaleY = 1f + lift * 0.06f
                                     }
                                     .clip(RoundedCornerShape(previewSheetCorner.coerceAtLeast(0.dp)))
-                                    .background(palette.cardFill(isDark))
+                                    .background(palette.darkCardFill)
                                     .border(
                                         width = if (selectedGlassStyle == GlassSurfaceStyle.CRYSTAL) 1.35.dp else 1.dp,
                                         color = scheme.tertiary.copy(alpha = 0.78f),
@@ -469,7 +473,7 @@ fun ColorMotionLabCard(
                                         cap = StrokeCap.Round
                                     )
                                     // Clean document body rules
-                                    val muted = (if (isDark) Color.White else scheme.onSurface).copy(alpha = 0.24f)
+                                    val muted = Color.White.copy(alpha = 0.24f)
                                     drawLine(muted, Offset(padX, 27.dp.toPx()), Offset(size.width - padX, 27.dp.toPx()), 1.6.dp.toPx(), StrokeCap.Round)
                                     drawLine(muted, Offset(padX, 34.dp.toPx()), Offset(size.width - padX * 1.4f, 34.dp.toPx()), 1.6.dp.toPx(), StrokeCap.Round)
                                     drawLine(
@@ -498,14 +502,14 @@ fun ColorMotionLabCard(
                             Text(
                                 text = "Tap to test sheet choreography",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isDark) scheme.tertiary.copy(alpha = 0.85f) else scheme.primary.copy(alpha = 0.85f)
+                                color = scheme.tertiary.copy(alpha = 0.85f)
                             )
                         }
                     }
 
                     Surface(
                         shape = CircleShape,
-                        color = scheme.primary.copy(alpha = if (isDark) 0.24f else 0.12f),
+                        color = scheme.primary.copy(alpha = 0.24f),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(48.dp)
@@ -519,7 +523,7 @@ fun ColorMotionLabCard(
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "Preview motion",
-                                tint = if (isDark) scheme.tertiary else scheme.primary,
+                                tint = scheme.tertiary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -550,7 +554,7 @@ private fun FolioMiniSheet(
 private fun PaletteSwatchItem(
     palette: ColorPalette,
     selected: Boolean,
-    isDark: Boolean,
+    reducedEffects: Boolean,
     onClick: () -> Unit
 ) {
     val spec = palette.spec()
@@ -562,21 +566,19 @@ private fun PaletteSwatchItem(
     )
     val ringColor by animateColorAsState(
         targetValue = if (selected) spec.swatchTertiary else Color.Transparent,
-        animationSpec = tween(motion.colorTransitionMs),
+        animationSpec = tween(if (reducedEffects) 0 else motion.colorTransitionMs),
         label = "swatch_ring"
     )
-    val sweepRotation = if (selected) {
-        val transition = rememberInfiniteTransition(label = "active_swatch_orbit")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "swatch_orbit_angle"
-        ).value
-    } else 0f
+    val swatchBrush = remember(spec) {
+        Brush.sweepGradient(
+            colors = listOf(
+                spec.swatchPrimary,
+                spec.swatchSecondary,
+                spec.swatchTertiary,
+                spec.swatchPrimary
+            )
+        )
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -605,33 +607,27 @@ private fun PaletteSwatchItem(
                 .clip(CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer { rotationZ = sweepRotation }
-                    .background(
-                        Brush.sweepGradient(
-                            colors = listOf(
-                                spec.swatchPrimary,
-                                spec.swatchSecondary,
-                                spec.swatchTertiary,
-                                spec.swatchPrimary
-                            )
-                        )
-                    )
-            )
+            if (selected && !reducedEffects) {
+                RotatingSwatchOrbit(brush = swatchBrush)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(swatchBrush)
+                )
+            }
             if (selected) {
                 Box(
                     modifier = Modifier
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(if (isDark) spec.stageAbyss.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.90f)),
+                        .background(spec.stageAbyss.copy(alpha = 0.85f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = null,
-                        tint = if (isDark) spec.swatchTertiary else spec.lightScheme.primary,
+                        tint = spec.swatchTertiary,
                         modifier = Modifier.size(12.dp)
                     )
                 }
@@ -646,4 +642,24 @@ private fun PaletteSwatchItem(
             maxLines = 1
         )
     }
+}
+
+@Composable
+private fun RotatingSwatchOrbit(brush: Brush) {
+    val transition = rememberInfiniteTransition(label = "active_swatch_orbit")
+    val sweepRotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "swatch_orbit_angle"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { rotationZ = sweepRotation }
+            .background(brush)
+    )
 }

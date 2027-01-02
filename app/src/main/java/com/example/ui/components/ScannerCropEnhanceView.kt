@@ -120,7 +120,7 @@ fun ScannerCropEnhanceView(
     var isDetecting by remember(imagePath) { mutableStateOf(true) }
     var isProcessing by remember(imagePath) { mutableStateOf(false) }
     var corners by remember(imagePath) {
-        mutableStateOf(DocumentEdgeDetector.defaultInsetCorners(0.06f))
+        mutableStateOf(DocumentEdgeDetector.fullFrameCorners())
     }
     var cropRotationDegrees by remember(imagePath) { mutableIntStateOf(0) }
     var postWarpRotationDegrees by remember(imagePath) { mutableIntStateOf(0) }
@@ -131,6 +131,7 @@ fun ScannerCropEnhanceView(
     var contrast by remember(imagePath) { mutableFloatStateOf(1f) }
     var showAdjustSliders by remember(imagePath) { mutableStateOf(false) }
     var isComparingOriginal by remember(imagePath) { mutableStateOf(false) }
+    var upscale2x by remember(imagePath) { mutableStateOf(false) }
 
     // Safe cleanup of all bitmaps on exit or image change
     DisposableEffect(imagePath) {
@@ -155,7 +156,7 @@ fun ScannerCropEnhanceView(
             val detection = if (bmp != null) {
                 DocumentEdgeDetector.detectFromBitmap(bmp)
             } else null
-            bmp to (detection?.corners ?: DocumentEdgeDetector.defaultInsetCorners())
+            bmp to (detection?.corners ?: DocumentEdgeDetector.fullFrameCorners())
         }
         val old = rawSourceBitmap
         rawSourceBitmap = loaded.first
@@ -166,15 +167,16 @@ fun ScannerCropEnhanceView(
         isDetecting = false
     }
 
-    // Regenerate live enhanced preview whenever preset or sliders change in ENHANCE stage
-    LaunchedEffect(stage, warpedBitmap, selectedPreset, thresholdBias, brightness, contrast) {
+    // Regenerate live enhanced preview whenever preset, sliders, or 2x HD upscale change
+    LaunchedEffect(stage, warpedBitmap, selectedPreset, thresholdBias, brightness, contrast, upscale2x) {
         if (stage != ScannerReviewStage.ENHANCE) return@LaunchedEffect
         val base = warpedBitmap?.takeIf { !it.isRecycled } ?: return@LaunchedEffect
         val params = ScannerFilterParams(
             preset = selectedPreset,
             thresholdBias = thresholdBias,
             brightness = brightness,
-            contrast = contrast
+            contrast = contrast,
+            upscale2x = upscale2x
         )
         val rendered = withContext(Dispatchers.Default) {
             if (base.isRecycled) null else ScannerFilterEngine.applyPreset(base, params)
@@ -263,11 +265,14 @@ fun ScannerCropEnhanceView(
             preset = selectedPreset,
             thresholdBias = thresholdBias,
             brightness = brightness,
-            contrast = contrast
+            contrast = contrast,
+            upscale2x = upscale2x
         )
         scope.launch {
             val outFile = File(container.storageHelper.tempDir, "scan_final_${UUID.randomUUID()}.jpg")
-            val maxEdge = container.performanceProfile.maxExportLongEdgeCapPx.coerceAtMost(2400)
+            val maxEdge = container.performanceProfile.maxExportLongEdgeCapPx.coerceAtMost(
+                if (params.upscale2x) 2600 else 2400
+            )
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val decoded = container.imageEngine.decodeSampledBitmap(imagePath, maxEdge)
@@ -520,6 +525,28 @@ fun ScannerCropEnhanceView(
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(8.dp))
                                 )
+                            }
+                            Surface(
+                                color = if (upscale2x) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.62f),
+                                shape = RoundedCornerShape(18.dp),
+                                onClick = { upscale2x = !upscale2x },
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .testTag("scanner_upscale_2x_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (upscale2x) "2× HD On" else "2× HD",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (upscale2x) MaterialTheme.colorScheme.onPrimary else Color.White
+                                    )
+                                }
                             }
                             if (selectedPreset != ScannerFilterPreset.ORIGINAL) {
                                 Surface(

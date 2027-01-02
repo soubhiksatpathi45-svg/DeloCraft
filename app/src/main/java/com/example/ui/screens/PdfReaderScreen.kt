@@ -336,13 +336,8 @@ fun PdfReaderScreen(
         }
     }
 
-    val isDark = com.example.ui.theme.LocalDeloDarkTheme.current
     val bgColor by animateColorAsState(
-        targetValue = when {
-            nightMode -> Color(0xFF000000)
-            isDark -> MaterialTheme.colorScheme.background
-            else -> MaterialTheme.colorScheme.background
-        },
+        targetValue = if (nightMode) Color(0xFF000000) else MaterialTheme.colorScheme.background,
         animationSpec = tween(240, easing = DeloMotion.AppleEase),
         label = "reader_bg_color"
     )
@@ -473,24 +468,6 @@ fun PdfReaderScreen(
                                 modifier = Modifier
                                     .widthIn(max = 980.dp)
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        val info = listState.layoutInfo
-                                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == pageIdx }
-                                        if (itemInfo != null && itemInfo.size > 0) {
-                                            val vpHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
-                                            val vpCenter = info.viewportStartOffset + vpHeight * 0.5f
-                                            val itemCenter = itemInfo.offset + itemInfo.size * 0.5f
-                                            val norm = ((itemCenter - vpCenter) / (vpHeight * 0.68f)).coerceIn(-1f, 1f)
-                                            val dist = abs(norm)
-                                            val eased = dist * dist
-                                            val s = 1f - eased * 0.036f
-                                            scaleX = s
-                                            scaleY = s
-                                            alpha = 1f - eased * 0.16f
-                                            rotationX = -norm * 1.8f
-                                            cameraDistance = 16f * density
-                                        }
-                                    }
                             ) {
                                 PdfRenderedPageCard(
                                     pathOrUri = path,
@@ -668,7 +645,7 @@ fun PdfReaderScreen(
                                                     }
                                                 )
                                                 DeloDropdownMenuItem(
-                                                    text = "Translate Offline",
+                                                    text = "Translate",
                                                     leadingIcon = Icons.Filled.Translate,
                                                     onClick = {
                                                         showOverflowMenu = false
@@ -712,7 +689,7 @@ fun PdfReaderScreen(
                                             onClick = { showTranslateSheet = true },
                                             modifier = Modifier.testTag("reader_translate_button")
                                         ) {
-                                            Icon(Icons.Filled.Translate, contentDescription = "Translate Offline")
+                                            Icon(Icons.Filled.Translate, contentDescription = "Translate")
                                         }
                                         IconButton(
                                             onClick = { onOpenAnnotator(currentDoc.id) },
@@ -940,14 +917,10 @@ private fun PdfRenderedPageCard(
         }
     }
 
-    val isDark = com.example.ui.theme.LocalDeloDarkTheme.current
     Surface(
         shape = RoundedCornerShape(8.dp),
         tonalElevation = 0.dp,
-        shadowElevation = if (nightMode || isDark) 2.dp else 4.dp,
-        border = if (!nightMode && !isDark) {
-            androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-        } else null,
+        shadowElevation = 2.dp,
         color = if (nightMode) Color(0xFF1A1D22) else Color.White,
         modifier = Modifier.fillMaxWidth()
     ) {

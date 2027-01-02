@@ -118,7 +118,6 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.LocalDeloMotionProfile
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import java.io.File
 
@@ -137,7 +136,6 @@ fun WorkspaceScreen(
     val currentImages by rememberUpdatedState(images)
     val draftConfig by workspaceViewModel.draftConfig.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
-    val isDark = LocalDeloDarkTheme.current
 
     var showAddSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -298,7 +296,7 @@ fun WorkspaceScreen(
             bottomBar = {
                 if (images.isNotEmpty()) {
                     Surface(
-                        tonalElevation = if (isDark) 2.dp else 4.dp,
+                        tonalElevation = 2.dp,
                         shadowElevation = 8.dp,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
                     ) {
@@ -505,7 +503,7 @@ fun WorkspaceScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 elevation = CardDefaults.cardElevation(
-                                    defaultElevation = if (isDark) 0.dp else 2.dp
+                                    defaultElevation = 0.dp
                                 )
                             ) {
                                 Box(
@@ -718,13 +716,12 @@ fun WorkspaceScreen(
 
     if (showAddSheet) {
         val addPalette = com.example.ui.theme.LocalDeloPalette.current
-        val addDark = com.example.ui.theme.LocalDeloDarkTheme.current
         val addScheme = MaterialTheme.colorScheme
         val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showAddSheet = false },
             sheetState = addSheetState,
-            containerColor = addPalette.cardFill(addDark),
+            containerColor = addPalette.darkCardFill,
             contentColor = addScheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle(color = addScheme.onSurfaceVariant.copy(alpha = 0.42f)) },
             modifier = Modifier.statusBarsPadding()

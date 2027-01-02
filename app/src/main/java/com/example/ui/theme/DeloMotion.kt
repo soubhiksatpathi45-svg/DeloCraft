@@ -47,50 +47,50 @@ data class DeloMotionProfile(
 
 private val PrecisionProfile = DeloMotionProfile(
     style = MotionStyle.PRECISION,
-    pressDamping = 0.90f,
-    pressStiffness = 590f,
-    snappyDamping = 0.89f,
-    snappyStiffness = 540f,
-    liquidDamping = 0.92f,
-    liquidStiffness = 480f,
+    pressDamping = 0.92f,
+    pressStiffness = 720f,
+    snappyDamping = 0.91f,
+    snappyStiffness = 660f,
+    liquidDamping = 0.93f,
+    liquidStiffness = 580f,
     heroDamping = 0.86f,
-    heroStiffness = 500f,
-    colorTransitionMs = 210,
-    sheetCascadeDurationMs = 240,
-    glintDurationMs = 440,
-    navDurationMultiplier = 0.78f
+    heroStiffness = 600f,
+    colorTransitionMs = 140,
+    sheetCascadeDurationMs = 170,
+    glintDurationMs = 320,
+    navDurationMultiplier = 0.65f
 )
 
 private val FluidProfile = DeloMotionProfile(
     style = MotionStyle.FLUID,
-    pressDamping = 0.84f,
-    pressStiffness = 410f,
-    snappyDamping = 0.87f,
-    snappyStiffness = 350f,
-    liquidDamping = 0.89f,
-    liquidStiffness = 295f,
+    pressDamping = 0.86f,
+    pressStiffness = 560f,
+    snappyDamping = 0.88f,
+    snappyStiffness = 480f,
+    liquidDamping = 0.90f,
+    liquidStiffness = 420f,
     heroDamping = 0.85f,
-    heroStiffness = 310f,
-    colorTransitionMs = 320,
-    sheetCascadeDurationMs = 390,
-    glintDurationMs = 640,
-    navDurationMultiplier = 1.0f
+    heroStiffness = 440f,
+    colorTransitionMs = 190,
+    sheetCascadeDurationMs = 230,
+    glintDurationMs = 380,
+    navDurationMultiplier = 0.80f
 )
 
 private val CinemaProfile = DeloMotionProfile(
     style = MotionStyle.CINEMA,
-    pressDamping = 0.97f,
-    pressStiffness = 225f,
-    snappyDamping = 0.97f,
-    snappyStiffness = 210f,
-    liquidDamping = 0.96f,
-    liquidStiffness = 185f,
+    pressDamping = 0.96f,
+    pressStiffness = 310f,
+    snappyDamping = 0.96f,
+    snappyStiffness = 285f,
+    liquidDamping = 0.95f,
+    liquidStiffness = 250f,
     heroDamping = 0.94f,
-    heroStiffness = 200f,
-    colorTransitionMs = 520,
-    sheetCascadeDurationMs = 640,
-    glintDurationMs = 920,
-    navDurationMultiplier = 1.32f
+    heroStiffness = 265f,
+    colorTransitionMs = 340,
+    sheetCascadeDurationMs = 420,
+    glintDurationMs = 640,
+    navDurationMultiplier = 1.06f
 )
 
 fun MotionStyle.profile(): DeloMotionProfile = when (this) {
@@ -153,15 +153,14 @@ object DeloMotion {
      */
     fun tabSwitchSpec(forward: Boolean, profile: DeloMotionProfile): ContentTransform {
         val scale = profile.navDurationMultiplier
-        val outMs = (84f * scale).toInt().coerceIn(64, 128)
-        val delayMs = (38f * scale).toInt().coerceIn(24, 62)
-        val inMs = (200f * scale).toInt().coerceIn(145, 295)
-        val driftMs = (240f * scale).toInt().coerceIn(170, 345)
+        val outMs = (75f * scale).toInt().coerceIn(50, 110)
+        val inMs = (165f * scale).toInt().coerceIn(115, 225)
+        val driftMs = (190f * scale).toInt().coerceIn(135, 255)
         val dir = if (forward) 1 else -1
 
         return ContentTransform(
-            targetContentEnter = fadeIn(tween(inMs, delayMillis = delayMs, easing = SilkEase)) +
-                slideInHorizontally(tween(driftMs, delayMillis = delayMs, easing = EmphasizedDecel)) { dir * it / 30 },
+            targetContentEnter = fadeIn(tween(inMs, easing = SilkEase)) +
+                slideInHorizontally(tween(driftMs, easing = EmphasizedDecel)) { dir * it / 32 },
             initialContentExit = fadeOut(tween(outMs, easing = AppleEase)) +
                 slideOutHorizontally(tween(outMs, easing = AppleEase)) { -dir * it / 48 },
             sizeTransform = SizeTransform(clip = false)
@@ -174,33 +173,29 @@ object DeloMotion {
      */
     fun stageSwitchSpec(forward: Boolean, profile: DeloMotionProfile): ContentTransform {
         val scale = profile.navDurationMultiplier
-        val outMs = (110f * scale).toInt().coerceIn(80, 165)
-        val delayMs = (34f * scale).toInt().coerceIn(22, 58)
-        val inMs = (240f * scale).toInt().coerceIn(175, 340)
+        val outMs = (85f * scale).toInt().coerceIn(60, 130)
+        val inMs = (185f * scale).toInt().coerceIn(130, 255)
         val dir = if (forward) 1 else -1
 
         return ContentTransform(
-            targetContentEnter = fadeIn(tween(inMs, delayMillis = delayMs, easing = SilkEase)) +
-                slideInHorizontally(tween(inMs + 30, delayMillis = delayMs, easing = EmphasizedDecel)) { dir * it / 7 } +
-                scaleIn(tween(inMs, delayMillis = delayMs, easing = SilkEase), initialScale = 0.975f),
+            targetContentEnter = fadeIn(tween(inMs, easing = SilkEase)) +
+                slideInHorizontally(tween(inMs + 20, easing = EmphasizedDecel)) { dir * it / 9 },
             initialContentExit = fadeOut(tween(outMs, easing = AppleEase)) +
-                slideOutHorizontally(tween(outMs + 20, easing = AppleEase)) { -dir * it / 12 },
+                slideOutHorizontally(tween(outMs + 15, easing = AppleEase)) { -dir * it / 14 },
             sizeTransform = SizeTransform(clip = false)
         )
     }
 
     /**
-     * Clean fade-through with a tactile touch of scale depth for List ↔ Grid or tool mode swaps.
+     * Clean fade-through for List ↔ Grid or tool mode swaps with zero delay.
      */
     fun viewToggleSpec(profile: DeloMotionProfile): ContentTransform {
         val scale = profile.navDurationMultiplier
-        val outMs = (80f * scale).toInt().coerceIn(60, 120)
-        val delayMs = (32f * scale).toInt().coerceIn(20, 56)
-        val inMs = (185f * scale).toInt().coerceIn(135, 270)
+        val outMs = (65f * scale).toInt().coerceIn(45, 95)
+        val inMs = (145f * scale).toInt().coerceIn(105, 200)
 
         return ContentTransform(
-            targetContentEnter = fadeIn(tween(inMs, delayMillis = delayMs, easing = SilkEase)) +
-                scaleIn(tween(inMs, delayMillis = delayMs, easing = EmphasizedDecel), initialScale = 0.978f),
+            targetContentEnter = fadeIn(tween(inMs, easing = SilkEase)),
             initialContentExit = fadeOut(tween(outMs, easing = AppleEase)),
             sizeTransform = SizeTransform(clip = false)
         )
@@ -211,12 +206,11 @@ object DeloMotion {
      */
     fun fadeThroughSpec(profile: DeloMotionProfile): ContentTransform {
         val scale = profile.navDurationMultiplier
-        val outMs = (75f * scale).toInt().coerceIn(55, 110)
-        val delayMs = (28f * scale).toInt().coerceIn(18, 48)
-        val inMs = (165f * scale).toInt().coerceIn(115, 240)
+        val outMs = (60f * scale).toInt().coerceIn(45, 90)
+        val inMs = (130f * scale).toInt().coerceIn(95, 185)
 
         return ContentTransform(
-            targetContentEnter = fadeIn(tween(inMs, delayMillis = delayMs, easing = SilkEase)),
+            targetContentEnter = fadeIn(tween(inMs, easing = SilkEase)),
             initialContentExit = fadeOut(tween(outMs, easing = AppleEase)),
             sizeTransform = SizeTransform(clip = false)
         )
@@ -226,18 +220,18 @@ object DeloMotion {
      * Smooth expand + fade reveal for collapsible sections, range fields, and result cards.
      */
     fun revealExpand(profile: DeloMotionProfile): EnterTransition {
-        val expandMs = (profile.colorTransitionMs * 0.82f).toInt().coerceIn(190, 420)
-        val fadeMs = (profile.colorTransitionMs * 0.70f).toInt().coerceIn(150, 360)
+        val expandMs = (profile.colorTransitionMs * 0.80f).toInt().coerceIn(130, 260)
+        val fadeMs = (profile.colorTransitionMs * 0.68f).toInt().coerceIn(110, 220)
         return expandVertically(tween(expandMs, easing = EmphasizedDecel)) +
-            fadeIn(tween(fadeMs, delayMillis = 28, easing = SilkEase))
+            fadeIn(tween(fadeMs, easing = SilkEase))
     }
 
     /**
      * Crisp fade + shrink collapse matching [revealExpand].
      */
     fun revealCollapse(profile: DeloMotionProfile): ExitTransition {
-        val shrinkMs = (profile.colorTransitionMs * 0.65f).toInt().coerceIn(150, 320)
-        val fadeMs = (profile.colorTransitionMs * 0.44f).toInt().coerceIn(110, 220)
+        val shrinkMs = (profile.colorTransitionMs * 0.62f).toInt().coerceIn(110, 220)
+        val fadeMs = (profile.colorTransitionMs * 0.42f).toInt().coerceIn(85, 165)
         return fadeOut(tween(fadeMs, easing = AppleEase)) +
             shrinkVertically(tween(shrinkMs, easing = IosEase))
     }

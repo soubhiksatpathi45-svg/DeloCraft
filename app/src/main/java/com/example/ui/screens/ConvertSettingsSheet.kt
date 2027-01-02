@@ -118,13 +118,13 @@ import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PdfDocument
 import com.example.domain.model.ScalingOption
 import com.example.domain.model.SheetOrderOption
-import com.example.ui.components.DeloFolioLoader
+import com.example.ui.components.DeloCraftBlueprintLogo
 import com.example.ui.components.DeloShimmerBar
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.PlayStoreProgressRing
 import com.example.ui.components.PaperWatermarkSection
 import com.example.ui.components.formatWatermarkSummary
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
@@ -291,7 +291,6 @@ fun ConvertSettingsSheet(
     val passwordEmpty = protectWithPassword && password.isEmpty()
 
     val palette = LocalDeloPalette.current
-    val isDark = LocalDeloDarkTheme.current
     val scheme = MaterialTheme.colorScheme
 
     ModalBottomSheet(
@@ -302,7 +301,7 @@ fun ConvertSettingsSheet(
             }
         },
         sheetState = sheetState,
-        containerColor = palette.cardFill(isDark),
+        containerColor = palette.darkCardFill,
         contentColor = scheme.onSurface,
         dragHandle = null,
         modifier = Modifier.statusBarsPadding()
@@ -1257,14 +1256,25 @@ fun ConvertSettingsSheet(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    DeloFolioLoader(size = 56.dp)
+                    PlayStoreProgressRing(
+                        progress = if (cur > 0) smoothProgress else null,
+                        isActive = true,
+                        size = 76.dp,
+                        strokeWidth = 4.dp
+                    ) {
+                        DeloCraftBlueprintLogo(
+                            modifier = Modifier.fillMaxSize(),
+                            contentDescription = "Creating PDF"
+                        )
+                    }
+                    val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
                     Text(
-                        text = if (perSheetCount > 1) "Building sheet $cur of $total…" else "Building page $cur of $total…",
+                        text = if (perSheetCount > 1) "Building sheet $cur of $total ($pct%)…" else "Building page $cur of $total ($pct%)…",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     DeloShimmerBar(
-                        progress = smoothProgress,
-                        height = 6.dp,
+                        progress = if (cur > 0) smoothProgress else null,
+                        height = 7.dp,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1462,7 +1472,7 @@ private fun PageLayoutPreviewCard(
                         .background(animatedBgColor)
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                 ) {
-                    val paperAccent = LocalDeloPalette.current.lightScheme.primary
+                    val paperAccent = Color(0xFF1E3A8A)
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val mPx = min(size.width, size.height) * marginFraction
                         val footerPx = if (includePageNumbers) size.height * 0.10f else 0f

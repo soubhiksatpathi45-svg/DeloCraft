@@ -301,17 +301,31 @@ class ImageProcessingEngine(private val context: Context) {
     }
 
     /**
-     * Fast local page-boundary detector tuned for budget Android devices (<15ms).
-     * Returns 4 normalized corners ordered TL, TR, BR, BL.
+     * High-accuracy local page-boundary detector tuned for budget Android devices.
+     * Decodes a color 384px sample so faint borders, shadows, and low-contrast paper
+     * edges stay crisp without allocating heavy full-resolution buffers.
      */
-    fun autoDetectPageBounds(sourcePath: String): List<NormalizedPoint> {
-        val sample = decodeSampledBitmap(sourcePath, maxLongEdgePx = 180, preferRgb565 = false)
-            ?: return defaultInsetCorners()
+    fun autoDetectPageResult(sourcePath: String): DetectedDocumentQuad {
+        val sample = decodeSampledBitmap(sourcePath, maxLongEdgePx = 384, preferRgb565 = false)
+            ?: return DetectedDocumentQuad(
+                corners = DocumentEdgeDetector.fullFrameCorners(),
+                confidence = 0f,
+                areaRatio = 1f,
+                isDetected = false
+            )
         return try {
-            autoDetectPageBounds(sample)
+            autoDetectPageResult(sample)
         } finally {
             sample.recycle()
         }
+    }
+
+    fun autoDetectPageResult(bitmap: Bitmap): DetectedDocumentQuad {
+        return DocumentEdgeDetector.detectFromBitmap(bitmap)
+    }
+
+    fun autoDetectPageBounds(sourcePath: String): List<NormalizedPoint> {
+        return autoDetectPageResult(sourcePath).corners
     }
 
     fun autoDetectPageBounds(bitmap: Bitmap): List<NormalizedPoint> {

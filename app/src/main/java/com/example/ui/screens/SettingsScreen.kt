@@ -101,7 +101,6 @@ import com.example.domain.model.PageMarginOption
 import com.example.domain.model.PageSizePreset
 import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ReaderScrollMode
-import com.example.domain.model.ThemeMode
 import com.example.engine.AppReleaseInfo
 import com.example.engine.AppUpdateChecker
 import com.example.engine.SocialLinkHelper
@@ -267,7 +266,7 @@ fun SettingsScreen(
                         ) {
                             DeloCraftBlueprintLogo(
                                 modifier = Modifier.size(64.dp),
-                                contentDescription = "DeloCraft offline blueprint logo"
+                                contentDescription = "DeloCraft blueprint logo"
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
@@ -296,25 +295,12 @@ fun SettingsScreen(
                         }
                     }
 
-                    // Theme
+                    // Theme & Motion
                     Text(
-                        text = "Appearance",
+                        text = "Style & Motion",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = prefs.themeMode == mode,
-                                onClick = { scope.launch { container.preferencesRepository.setThemeMode(mode) } },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.testTag("settings_theme_${mode.name.lowercase()}")
-                            )
-                        }
-                    }
 
                     ColorMotionLabCard(
                         selectedPalette = prefs.colorPalette,
@@ -587,7 +573,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Offline AI Models",
+                                text = "On-Device Language Packs",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )

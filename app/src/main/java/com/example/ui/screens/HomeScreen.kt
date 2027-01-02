@@ -186,7 +186,6 @@ import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.theme.LocalReducedGlassEffects
@@ -225,132 +224,16 @@ private fun rememberScrollSettleAwaiter(isScrollInProgress: () -> Boolean): susp
 }
 
 private fun Modifier.appleScrollEdgeEffect(
-    listState: LazyListState,
-    itemKey: Any,
-    reducedEffects: Boolean
-): Modifier {
-    if (reducedEffects) return this
-    return this.graphicsLayer {
-        val layoutInfo = listState.layoutInfo
-        val vpStart = layoutInfo.viewportStartOffset.toFloat()
-        val vpEnd = layoutInfo.viewportEndOffset.toFloat()
-        val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
-        val items = layoutInfo.visibleItemsInfo
-        var matchedTop = Float.NaN
-        var matchedHeight = 0f
-        for (i in items.indices) {
-            val info = items[i]
-            if (info.key == itemKey) {
-                matchedTop = info.offset.toFloat()
-                matchedHeight = info.size.toFloat()
-                break
-            }
-        }
-        if (matchedTop.isNaN() || matchedHeight <= 0f) {
-            scaleX = 1f
-            scaleY = 1f
-            alpha = 1f
-            translationY = 0f
-            return@graphicsLayer
-        }
-        val matchedBottom = matchedTop + matchedHeight
-        val bottomBand = (vpHeight * 0.14f).coerceAtLeast(1f)
-        val topBand = (vpHeight * 0.10f).coerceAtLeast(1f)
-        val bottomOverlap = vpEnd - matchedTop
-        val topOverlap = matchedBottom - vpStart
-
-        when {
-            bottomOverlap < bottomBand -> {
-                val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
-                val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.985f + (1f - 0.985f) * eased
-                scaleX = s
-                scaleY = s
-                alpha = 0.88f + (1f - 0.88f) * eased
-                translationY = (1f - eased) * 6f * density
-            }
-            topOverlap < topBand -> {
-                val raw = (topOverlap / topBand).coerceIn(0f, 1f)
-                val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.988f + (1f - 0.988f) * eased
-                scaleX = s
-                scaleY = s
-                alpha = 0.90f + (1f - 0.90f) * eased
-                translationY = -(1f - eased) * 3f * density
-            }
-            else -> {
-                scaleX = 1f
-                scaleY = 1f
-                alpha = 1f
-                translationY = 0f
-            }
-        }
-    }
-}
+    @Suppress("UNUSED_PARAMETER") listState: LazyListState,
+    @Suppress("UNUSED_PARAMETER") itemKey: Any,
+    @Suppress("UNUSED_PARAMETER") reducedEffects: Boolean
+): Modifier = this
 
 private fun Modifier.appleScrollEdgeEffect(
-    gridState: LazyGridState,
-    itemKey: Any,
-    reducedEffects: Boolean
-): Modifier {
-    if (reducedEffects) return this
-    return this.graphicsLayer {
-        val layoutInfo = gridState.layoutInfo
-        val vpStart = layoutInfo.viewportStartOffset.toFloat()
-        val vpEnd = layoutInfo.viewportEndOffset.toFloat()
-        val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
-        val items = layoutInfo.visibleItemsInfo
-        var matchedTop = Float.NaN
-        var matchedHeight = 0f
-        for (i in items.indices) {
-            val info = items[i]
-            if (info.key == itemKey) {
-                matchedTop = info.offset.y.toFloat()
-                matchedHeight = info.size.height.toFloat()
-                break
-            }
-        }
-        if (matchedTop.isNaN() || matchedHeight <= 0f) {
-            scaleX = 1f
-            scaleY = 1f
-            alpha = 1f
-            translationY = 0f
-            return@graphicsLayer
-        }
-        val matchedBottom = matchedTop + matchedHeight
-        val bottomBand = (vpHeight * 0.14f).coerceAtLeast(1f)
-        val topBand = (vpHeight * 0.10f).coerceAtLeast(1f)
-        val bottomOverlap = vpEnd - matchedTop
-        val topOverlap = matchedBottom - vpStart
-
-        when {
-            bottomOverlap < bottomBand -> {
-                val raw = (bottomOverlap / bottomBand).coerceIn(0f, 1f)
-                val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.985f + (1f - 0.985f) * eased
-                scaleX = s
-                scaleY = s
-                alpha = 0.88f + (1f - 0.88f) * eased
-                translationY = (1f - eased) * 6f * density
-            }
-            topOverlap < topBand -> {
-                val raw = (topOverlap / topBand).coerceIn(0f, 1f)
-                val eased = raw * raw * (3f - 2f * raw)
-                val s = 0.988f + (1f - 0.988f) * eased
-                scaleX = s
-                scaleY = s
-                alpha = 0.90f + (1f - 0.90f) * eased
-                translationY = -(1f - eased) * 3f * density
-            }
-            else -> {
-                scaleX = 1f
-                scaleY = 1f
-                alpha = 1f
-                translationY = 0f
-            }
-        }
-    }
-}
+    @Suppress("UNUSED_PARAMETER") gridState: LazyGridState,
+    @Suppress("UNUSED_PARAMETER") itemKey: Any,
+    @Suppress("UNUSED_PARAMETER") reducedEffects: Boolean
+): Modifier = this
 
 private val HomeQuickTools = listOf(
     DeloToolId.IMAGE_TO_PDF,
@@ -658,7 +541,9 @@ fun HomeScreen(
                             modifier = Modifier.navigationBarsPadding(),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
                         ) {
-                            val selectedDocs = docs.filter { it.id in uiState.selectedIds }
+                            val selectedDocs = remember(docs, uiState.selectedIds) {
+                                docs.filter { it.id in uiState.selectedIds }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -1204,14 +1089,13 @@ fun HomeScreen(
 
     // Center '+' Floating Action Sheet
     if (showFabSheet) {
-        val isDark = LocalDeloDarkTheme.current
         val palette = LocalDeloPalette.current
         val scheme = MaterialTheme.colorScheme
         val fabSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showFabSheet = false },
             sheetState = fabSheetState,
-            containerColor = palette.cardFill(isDark),
+            containerColor = palette.darkCardFill,
             contentColor = scheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
             modifier = Modifier.statusBarsPadding()
@@ -1291,14 +1175,13 @@ fun HomeScreen(
 
     // Single-File Overflow Bottom Sheet
     overflowDoc?.let { doc ->
-        val isDark = LocalDeloDarkTheme.current
         val palette = LocalDeloPalette.current
         val scheme = MaterialTheme.colorScheme
         val overflowSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { overflowDoc = null },
             sheetState = overflowSheetState,
-            containerColor = palette.cardFill(isDark),
+            containerColor = palette.darkCardFill,
             contentColor = scheme.onSurface,
             dragHandle = { BottomSheetDefaults.DragHandle(color = scheme.onSurfaceVariant.copy(alpha = 0.42f)) },
             modifier = Modifier.statusBarsPadding()

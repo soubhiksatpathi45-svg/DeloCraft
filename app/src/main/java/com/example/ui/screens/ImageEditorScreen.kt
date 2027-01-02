@@ -117,7 +117,6 @@ import com.example.domain.model.TargetDpiOption
 import com.example.ui.components.SixDotPageCropOverlay
 import com.example.ui.components.computeFittedImageRect
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloMotionProfile
 import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
@@ -174,6 +173,7 @@ fun ImageEditorScreen(
     }
 
     val scope = rememberCoroutineScope()
+    val editorContext = androidx.compose.ui.platform.LocalContext.current
     val safeInitial = initialIndex.coerceIn(0, images.lastIndex)
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { images.size })
     val currentImage = images.getOrNull(pagerState.currentPage) ?: images.last()
@@ -256,11 +256,10 @@ fun ImageEditorScreen(
         (currentImage.sizeBytes * qualityFactor * scaleFactor * dpiFactor).toLong().coerceAtLeast(18_000L)
     }
 
-    val isDark = LocalDeloDarkTheme.current
     val palette = LocalDeloPalette.current
     val scheme = MaterialTheme.colorScheme
-    val canvasBg = if (isDark) palette.darkBgMid else scheme.background
-    val barBg = palette.cardFill(isDark)
+    val canvasBg = palette.darkBgMid
+    val barBg = palette.darkCardFill
     val barFg = scheme.onSurface
     val barMuted = scheme.onSurfaceVariant
     val primaryIndigo = scheme.primary
@@ -596,7 +595,7 @@ fun ImageEditorScreen(
                 // Floating Page Counter Pill (e.g. "1/1") matching video 0:05–0:26
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isDark) Color(0xCC24293B) else Color(0xCC1E2436),
+                    color = Color(0xCC24293B),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp)
@@ -615,7 +614,7 @@ fun ImageEditorScreen(
             Surface(
                 color = barBg,
                 contentColor = barFg,
-                shadowElevation = if (isDark) 0.dp else 10.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -705,7 +704,6 @@ fun ImageEditorScreen(
                                             ExtraToolStripTile(
                                                 icon = Icons.Filled.Brush,
                                                 label = "Doodle",
-                                                isDark = isDark,
                                                 fgColor = barFg,
                                                 onClick = { mode = EditorMode.DOODLE }
                                             )
@@ -714,7 +712,6 @@ fun ImageEditorScreen(
                                             ExtraToolStripTile(
                                                 icon = Icons.Filled.Compress,
                                                 label = "Quality",
-                                                isDark = isDark,
                                                 fgColor = barFg,
                                                 onClick = { mode = EditorMode.COMPRESS }
                                             )
@@ -795,20 +792,28 @@ fun ImageEditorScreen(
                                             val targetPath = currentImage.sourcePath
                                             isAutoDetecting = true
                                             scope.launch {
-                                                val detected = withContext(Dispatchers.Default) {
-                                                    container.imageEngine.autoDetectPageBounds(targetPath)
+                                                val detection = withContext(Dispatchers.Default) {
+                                                    container.imageEngine.autoDetectPageResult(targetPath)
                                                 }
+                                                val cornersToApply = if (detection.isDetected) detection.corners else FullPageCorners
                                                 if (currentImage.id == targetId) {
-                                                    draftCorners = detected
-                                                    autoCropActive = true
+                                                    draftCorners = cornersToApply
+                                                    autoCropActive = detection.isDetected
                                                 }
                                                 workspaceViewModel.updateImageEdit(
                                                     targetId,
                                                     (images.firstOrNull { it.id == targetId }?.editConfig ?: currentImage.editConfig).copy(
-                                                        perspectiveCorners = detected,
+                                                        perspectiveCorners = cornersToApply,
                                                         cropRect = NormalizedRect()
                                                     )
                                                 )
+                                                if (!detection.isDetected) {
+                                                    android.widget.Toast.makeText(
+                                                        editorContext,
+                                                        "No clear page border found — drag corners manually",
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
                                                 isAutoDetecting = false
                                             }
                                         },
@@ -1153,7 +1158,6 @@ fun ImageEditorScreen(
 private fun ExtraToolStripTile(
     icon: ImageVector,
     label: String,
-    isDark: Boolean,
     fgColor: Color,
     onClick: () -> Unit
 ) {

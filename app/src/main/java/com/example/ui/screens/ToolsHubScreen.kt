@@ -56,7 +56,6 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.ToolArtworkIcon
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloMotionProfile
 
 private val ConvertTools = listOf(
@@ -68,7 +67,7 @@ private val ConvertTools = listOf(
     DeloToolId.PDF_TO_PPT
 )
 
-private val SmartOfflineTools = listOf(
+private val SmartTools = listOf(
     DeloToolId.OCR_TEXT,
     DeloToolId.TRANSLATE_DOC,
     DeloToolId.CAMERA_TRANSLATE,
@@ -162,7 +161,7 @@ fun ToolsHubScreen(
             ) {
                 val adaptive = rememberDeloAdaptiveLayout(maxWidth, maxHeight)
                 val columns = adaptive.toolGridColumns
-                val smartRows = remember(columns) { SmartOfflineTools.chunked(columns) }
+                val smartRows = remember(columns) { SmartTools.chunked(columns) }
                 val convertRows = remember(columns) { ConvertTools.chunked(columns) }
                 val popularRows = remember(columns) { PopularTools.chunked(columns) }
                 val editRows = remember(columns) { EditTools.chunked(columns) }
@@ -180,7 +179,7 @@ fun ToolsHubScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item(key = "header_smart") {
-                        ToolSectionHeader("On-Device AI (Offline)")
+                        ToolSectionHeader("Smart Tools")
                     }
                     items(smartRows.size, key = { "smart_row_$it" }) { rowIdx ->
                         val rowKey = "smart_row_$rowIdx"
@@ -313,7 +312,6 @@ private fun LiquidGlassToolTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalDeloDarkTheme.current
     val scheme = MaterialTheme.colorScheme
     LiquidGlassCard(
         modifier = modifier
@@ -333,20 +331,12 @@ private fun LiquidGlassToolTile(
                 modifier = Modifier
                     .size(50.dp)
                     .background(
-                        color = if (isDark) {
-                            scheme.surfaceVariant.copy(alpha = 0.65f)
-                        } else {
-                            scheme.surfaceVariant.copy(alpha = 0.55f)
-                        },
+                        color = scheme.surfaceVariant.copy(alpha = 0.65f),
                         shape = CircleShape
                     )
                     .border(
                         width = 0.5.dp,
-                        color = if (isDark) {
-                            Color.White.copy(alpha = 0.08f)
-                        } else {
-                            scheme.outlineVariant.copy(alpha = 0.75f)
-                        },
+                        color = Color.White.copy(alpha = 0.08f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center

@@ -208,7 +208,7 @@ fun PermissionGateScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_offline_shield_1797911089079),
-                    contentDescription = "Offline privacy shield",
+                    contentDescription = "On-device privacy shield",
                     modifier = Modifier
                         .size(width = 164.dp, height = 128.dp)
                         .clip(MaterialTheme.shapes.large),
@@ -231,7 +231,7 @@ fun PermissionGateScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Works offline",
+                            text = "Stays on device",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

@@ -243,7 +243,7 @@ class PaperWatermarkEngine(
                     if (!trimmed.isRecycled) trimmed.recycle()
                 }
                 val fallback = removeSmartColorBackgroundAndTrim(source, tolerance)
-                fallback to "AI model unavailable offline — used Smart Color cutout"
+                fallback to "AI model unavailable — used Smart Color cutout"
             }
         }
     }

@@ -105,7 +105,6 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.OfflineAiModelsDialog
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloSuccess
-import com.example.ui.theme.LocalDeloDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,7 +133,6 @@ fun HandwritingPadScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val isDark = LocalDeloDarkTheme.current
 
     val strokes = remember { mutableStateListOf<InkStrokeData>() }
     val redoStack = remember { mutableStateListOf<InkStrokeData>() }
@@ -225,7 +223,7 @@ fun HandwritingPadScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Offline ML Kit Digital Ink",
+                                text = "On-Device Digital Ink",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -241,7 +239,7 @@ fun HandwritingPadScreen(
                             onClick = { showModelsDialog = true },
                             modifier = Modifier.testTag("ink_manage_models_button")
                         ) {
-                            Icon(Icons.Filled.Storage, contentDescription = "Manage offline packs")
+                            Icon(Icons.Filled.Storage, contentDescription = "Manage language packs")
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -313,9 +311,9 @@ fun HandwritingPadScreen(
                     }
 
                     // Interactive Writing Pad
-                    val padBg = if (isDark) Color(0xFF171B24) else Color(0xFFFFFDF8)
-                    val guideColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFD5DCE8)
-                    val inkColor = if (isDark) Color(0xFFF3F6FC) else Color(0xFF181D28)
+                    val padBg = Color(0xFF171B24)
+                    val guideColor = Color.White.copy(alpha = 0.08f)
+                    val inkColor = Color(0xFFF3F6FC)
 
                     Box(
                         modifier = Modifier
@@ -761,7 +759,7 @@ fun HandwritingPadScreen(
                             }
                             Icon(
                                 imageVector = if (ready) Icons.Filled.CheckCircle else Icons.Filled.CloudDownload,
-                                contentDescription = if (ready) "Ready offline" else "Downloads ~15 MB once",
+                                contentDescription = if (ready) "Ready on device" else "Downloads ~15 MB once",
                                 tint = if (ready) DeloSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )

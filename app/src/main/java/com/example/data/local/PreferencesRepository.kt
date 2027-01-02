@@ -20,7 +20,6 @@ import com.example.domain.model.PageSizePreset
 import com.example.domain.model.PaperWatermarkConfig
 import com.example.domain.model.PerformanceMode
 import com.example.domain.model.ReaderScrollMode
-import com.example.domain.model.ThemeMode
 import com.example.domain.model.WatermarkBgRemoveMode
 import com.example.domain.model.WatermarkPageScope
 import com.example.domain.model.WatermarkPlacement
@@ -34,7 +33,6 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
-        val THEME_MODE = stringPreferencesKey("theme_mode")
         val COLOR_PALETTE = stringPreferencesKey("color_palette")
         val MOTION_STYLE = stringPreferencesKey("motion_style")
         val GLASS_SURFACE_STYLE = stringPreferencesKey("glass_surface_style")
@@ -69,8 +67,6 @@ class PreferencesRepository(private val context: Context) {
         } ?: emptyList()
 
         AppPreferences(
-            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                ?: ThemeMode.DARK,
             colorPalette = prefs[Keys.COLOR_PALETTE]?.let { runCatching { ColorPalette.valueOf(it) }.getOrNull() }
                 ?: ColorPalette.IMPERIAL_NAVY,
             motionStyle = when (prefs[Keys.MOTION_STYLE]) {
@@ -116,10 +112,6 @@ class PreferencesRepository(private val context: Context) {
                     .coerceIn(PaperWatermarkConfig.MIN_BG_TOLERANCE, PaperWatermarkConfig.MAX_BG_TOLERANCE)
             )
         )
-    }
-
-    suspend fun setThemeMode(mode: ThemeMode) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setColorPalette(palette: ColorPalette) {

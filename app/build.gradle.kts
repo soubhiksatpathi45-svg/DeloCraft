@@ -17,8 +17,8 @@ android {
     applicationId = "com.delocraft.pdfmaker"
     minSdk = 24
     targetSdk = 37
-    versionCode = 7
-    versionName = "3.2.5"
+    versionCode = 8
+    versionName = "3.2.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -52,6 +52,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      isCrunchPngs = true
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -71,6 +72,10 @@ android {
     includeInBundle = true
   }
   packaging {
+    jniLibs {
+      // Deflate-compress native .so libraries inside the APK (all 4 ABIs kept intact, ~75 MiB saved)
+      useLegacyPackaging = true
+    }
     resources {
       excludes += setOf(
         "META-INF/DEPENDENCIES",

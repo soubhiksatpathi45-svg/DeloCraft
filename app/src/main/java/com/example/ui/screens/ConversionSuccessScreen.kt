@@ -79,7 +79,6 @@ import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSuccess
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,8 +94,7 @@ fun ConversionSuccessScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isDark = LocalDeloDarkTheme.current
-    val iconPalette = LocalDeloPalette.current.icons(isDark)
+    val iconPalette = LocalDeloPalette.current.darkIcons
     var doc by remember { mutableStateOf<PdfDocument?>(null) }
     var showRenameDialog by remember { mutableStateOf(false) }
 

@@ -1711,7 +1711,7 @@ private fun PagesPerSheetToolPreview(
                 modifier = Modifier.size(width = 88.dp, height = 94.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val paperAccent = LocalDeloPalette.current.lightScheme.primary
+                val paperAccent = Color(0xFF1E3A8A)
                 Box(
                     modifier = Modifier
                         .then(

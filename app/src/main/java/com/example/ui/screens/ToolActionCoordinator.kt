@@ -23,7 +23,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import com.example.ui.components.DeloFolioLoader
+import androidx.compose.foundation.layout.fillMaxSize
+import com.example.ui.components.DeloCraftBlueprintLogo
+import com.example.ui.components.PlayStoreProgressRing
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -288,7 +290,17 @@ fun rememberToolActionController(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(vertical = 6.dp)
                 ) {
-                    DeloFolioLoader(size = 44.dp)
+                    PlayStoreProgressRing(
+                        progress = null,
+                        isActive = true,
+                        size = 52.dp,
+                        strokeWidth = 3.5.dp
+                    ) {
+                        DeloCraftBlueprintLogo(
+                            modifier = Modifier.fillMaxSize(),
+                            contentDescription = "Working"
+                        )
+                    }
                     Text(label, style = MaterialTheme.typography.bodyMedium)
                 }
             },

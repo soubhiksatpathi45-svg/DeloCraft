@@ -487,7 +487,7 @@ fun PaperWatermarkSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Saved offline — reused on every new PDF",
+                            text = "Saved on device — reused on every new PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

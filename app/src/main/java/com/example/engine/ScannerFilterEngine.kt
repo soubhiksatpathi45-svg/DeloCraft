@@ -25,10 +25,15 @@ enum class ScannerFilterPreset(
 ) {
     ORIGINAL("Original", "Original"),
     AUTO_ENHANCE("Auto Enhance", "Auto"),
+    SUPER_CRISP("HD Crisp", "HD Crisp"),
     MAGIC_COLOR("Magic Color", "Magic"),
+    INK_BOOST("Ink Boost", "Ink Boost", supportsThreshold = true),
+    WHITEBOARD("Whiteboard", "Board"),
     ADAPTIVE_BW("Adaptive B&W", "Magic B&W", supportsThreshold = true),
     CRISP_BW("Sharp B&W", "Sharp B&W", supportsThreshold = true),
-    GRAYSCALE("Grayscale", "Gray")
+    OCR_CLEAR("OCR Clear", "OCR Clear", supportsThreshold = true),
+    GRAYSCALE("Grayscale", "Gray"),
+    WARM_PAPER("Warm Paper", "Warm")
 }
 
 @Immutable
@@ -36,10 +41,11 @@ data class ScannerFilterParams(
     val preset: ScannerFilterPreset = ScannerFilterPreset.ADAPTIVE_BW,
     val thresholdBias: Float = 0f, // -0.25f (lighter/thinner ink) .. +0.25f (darker/bolder ink)
     val brightness: Float = 0f,    // -0.35f .. +0.35f
-    val contrast: Float = 1f       // 0.6f .. 1.8f
+    val contrast: Float = 1f,      // 0.6f .. 1.8f
+    val upscale2x: Boolean = false
 ) {
     val isDefaultForPreset: Boolean
-        get() = thresholdBias == 0f && brightness == 0f && contrast == 1f
+        get() = thresholdBias == 0f && brightness == 0f && contrast == 1f && !upscale2x
 }
 
 /**
@@ -53,17 +59,30 @@ object ScannerFilterEngine {
      * Gracefully falls back to a copy on severe memory pressure.
      */
     fun applyPreset(source: Bitmap, params: ScannerFilterParams): Bitmap {
+        val working = if (params.upscale2x) {
+            upscaleDocument2x(source)
+        } else {
+            source
+        }
         val base = try {
             when (params.preset) {
-                ScannerFilterPreset.ORIGINAL -> copyBitmap(source)
-                ScannerFilterPreset.AUTO_ENHANCE -> applyAutoEnhance(source)
-                ScannerFilterPreset.MAGIC_COLOR -> applyMagicColor(source)
-                ScannerFilterPreset.ADAPTIVE_BW -> applyAdaptiveBw(source, params.thresholdBias)
-                ScannerFilterPreset.CRISP_BW -> applyCrispBw(source, params.thresholdBias)
-                ScannerFilterPreset.GRAYSCALE -> applyShadowFreeGrayscale(source)
+                ScannerFilterPreset.ORIGINAL -> copyBitmap(working)
+                ScannerFilterPreset.AUTO_ENHANCE -> applyAutoEnhance(working)
+                ScannerFilterPreset.SUPER_CRISP -> applySuperCrisp(working)
+                ScannerFilterPreset.MAGIC_COLOR -> applyMagicColor(working)
+                ScannerFilterPreset.INK_BOOST -> applyInkBoost(working, params.thresholdBias)
+                ScannerFilterPreset.WHITEBOARD -> applyWhiteboard(working)
+                ScannerFilterPreset.ADAPTIVE_BW -> applyAdaptiveBw(working, params.thresholdBias)
+                ScannerFilterPreset.CRISP_BW -> applyCrispBw(working, params.thresholdBias)
+                ScannerFilterPreset.OCR_CLEAR -> applyOcrClear(working, params.thresholdBias)
+                ScannerFilterPreset.GRAYSCALE -> applyShadowFreeGrayscale(working)
+                ScannerFilterPreset.WARM_PAPER -> applyWarmPaper(working)
             }
         } catch (_: OutOfMemoryError) {
+            if (working !== source && !working.isRecycled) working.recycle()
             return copyBitmap(source)
+        } finally {
+            if (working !== source && !working.isRecycled) working.recycle()
         }
 
         if (params.brightness == 0f && params.contrast == 1f) {
@@ -361,6 +380,261 @@ object ScannerFilterEngine {
         canvas.drawBitmap(source, 0f, 0f, paint)
         return out
     }
+
+    /**
+     * RAM-safe 2x HD document upscaler using high-quality filtered scaling followed by a fast
+     * unsharp-mask edge crispness pass so small text remains sharp instead of blurry.
+     * Never recycles [source].
+     */
+    fun upscaleDocument2x(source: Bitmap, maxLongEdgePx: Int = 2400): Bitmap {
+        val longEdge = max(source.width, source.height).coerceAtLeast(1)
+        val desiredScale = (2.0f).coerceAtMost(maxLongEdgePx.toFloat() / longEdge)
+        if (desiredScale <= 1.05f) {
+            return copyBitmap(source)
+        }
+        val tw = (source.width * desiredScale).roundToInt().coerceAtLeast(source.width)
+        val th = (source.height * desiredScale).roundToInt().coerceAtLeast(source.height)
+        val scaled = try {
+            Bitmap.createScaledBitmap(source, tw, th, true)
+        } catch (_: OutOfMemoryError) {
+            return copyBitmap(source)
+        }
+        return try {
+            val sharpened = applyUnsharpMask(scaled, amount = 0.58f, threshold = 4)
+            if (sharpened !== scaled && !scaled.isRecycled) scaled.recycle()
+            sharpened
+        } catch (_: OutOfMemoryError) {
+            scaled
+        }
+    }
+
+    /**
+     * HD Crisp: illumination-flattened color document enhanced with local edge sharpening
+     * so fine text, formulas, and table lines stand out sharply.
+     */
+    private fun applySuperCrisp(source: Bitmap): Bitmap {
+        val clean = applyMagicColor(source)
+        return try {
+            val sharp = applyUnsharpMask(clean, amount = 0.72f, threshold = 5)
+            if (sharp !== clean && !clean.isRecycled) clean.recycle()
+            sharp
+        } catch (_: OutOfMemoryError) {
+            clean
+        }
+    }
+
+    /**
+     * Ink Boost: amplifies faint pencil, ballpoint, and light printed strokes relative to local
+     * paper brightness while preserving natural background whiteness and ink color tint.
+     */
+    private fun applyInkBoost(source: Bitmap, thresholdBias: Float): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 8 || h < 8) return copyBitmap(source)
+
+        val total = w * h
+        val pixels = IntArray(total)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val meanMap = buildLocalMeanMap(pixels, w, h, fullRadiusDivisor = 10)
+        val inkGain = (1.55f + thresholdBias.coerceIn(-0.25f, 0.25f) * 1.4f).coerceIn(1.1f, 2.1f)
+
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val idx = rowOff + x
+                val c = pixels[idx]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val bg = meanMap.sample(x, y).coerceAtLeast(40f)
+                val lum = (r * 77 + g * 150 + b * 29) shr 8
+
+                val ratio = lum.toFloat() / bg
+                val targetScale = when {
+                    ratio >= 0.96f -> 252f / lum.coerceAtLeast(1)
+                    ratio >= 0.86f -> {
+                        val t = (ratio - 0.86f) / 0.10f
+                        val whitePush = 252f / lum.coerceAtLeast(1)
+                        val darkPush = (1f - (1f - ratio) * inkGain).coerceIn(0.10f, 1.0f) * (245f / bg)
+                        darkPush + (whitePush - darkPush) * t
+                    }
+                    else -> {
+                        val deepened = (1f - (1f - ratio) * inkGain).coerceIn(0.05f, 0.92f)
+                        (deepened * 240f) / lum.coerceAtLeast(1)
+                    }
+                }.coerceIn(0.06f, 2.6f)
+
+                val nr = (r * targetScale).roundToInt().coerceIn(0, 255)
+                val ng = (g * targetScale).roundToInt().coerceIn(0, 255)
+                val nb = (b * targetScale).roundToInt().coerceIn(0, 255)
+                pixels[idx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * Whiteboard: aggressively neutralizes gray/blue board glare and uneven overhead lights
+     * while boosting marker saturation so handwritten board diagrams stay vivid and legible.
+     */
+    private fun applyWhiteboard(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 8 || h < 8) return copyBitmap(source)
+
+        val total = w * h
+        val pixels = IntArray(total)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val meanMap = buildLocalMeanMap(pixels, w, h, fullRadiusDivisor = 7)
+
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val idx = rowOff + x
+                val c = pixels[idx]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val bg = meanMap.sample(x, y).coerceAtLeast(45f)
+                val gain = (250f / bg).coerceIn(0.85f, 2.5f)
+                val nr = ((r * gain - 128f) * 1.32f + 136f).coerceIn(0f, 255f)
+                val ng = ((g * gain - 128f) * 1.32f + 136f).coerceIn(0f, 255f)
+                val nb = ((b * gain - 128f) * 1.32f + 136f).coerceIn(0f, 255f)
+
+                val gray = nr * 0.299f + ng * 0.587f + nb * 0.114f
+                val sat = 1.45f
+                val fr: Int
+                val fg: Int
+                val fb: Int
+                if (gray >= 232f && absDiffMax(nr, ng, nb) < 28f) {
+                    fr = 255; fg = 255; fb = 255
+                } else {
+                    fr = (gray + (nr - gray) * sat).roundToInt().coerceIn(0, 255)
+                    fg = (gray + (ng - gray) * sat).roundToInt().coerceIn(0, 255)
+                    fb = (gray + (nb - gray) * sat).roundToInt().coerceIn(0, 255)
+                }
+                pixels[idx] = (0xFF shl 24) or (fr shl 16) or (fg shl 8) or fb
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * OCR Clear: clean shadow-free black & white page followed by fast 3x3 isolated-speck
+     * denoising so stray paper grain never pollutes text extraction.
+     */
+    private fun applyOcrClear(source: Bitmap, thresholdBias: Float): Bitmap {
+        val bw = applyCrispBw(source, thresholdBias - 0.02f)
+        val w = bw.width
+        val h = bw.height
+        if (w < 6 || h < 6) return bw
+        val pixels = IntArray(w * h)
+        bw.getPixels(pixels, 0, w, 0, 0, w, h)
+        val outPixels = pixels.copyOf()
+
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val i = row + x
+                val lum = pixels[i] and 0xFF
+                if (lum < 128) {
+                    var darkNeighbors = 0
+                    if ((pixels[i - 1] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i + 1] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i - w] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i + w] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i - w - 1] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i - w + 1] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i + w - 1] and 0xFF) < 128) darkNeighbors++
+                    if ((pixels[i + w + 1] and 0xFF) < 128) darkNeighbors++
+                    // Drop single isolated dust specks with no supporting stroke neighbors
+                    if (darkNeighbors == 0) {
+                        outPixels[i] = 0xFFFFFFFF.toInt()
+                    }
+                }
+            }
+        }
+        bw.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return bw
+    }
+
+    /**
+     * Warm Paper: gentle glare-free archival reading tone with mild edge crispness.
+     */
+    private fun applyWarmPaper(source: Bitmap): Bitmap {
+        val crisp = applySuperCrisp(source)
+        val out = Bitmap.createBitmap(crisp.width, crisp.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val cm = ColorMatrix(
+            floatArrayOf(
+                1.02f, 0f, 0f, 0f, 5f,
+                0f, 0.99f, 0f, 0f, 2f,
+                0f, 0f, 0.90f, 0f, -4f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(cm)
+        }
+        canvas.drawBitmap(crisp, 0f, 0f, paint)
+        if (crisp !== source && !crisp.isRecycled) crisp.recycle()
+        return out
+    }
+
+    /**
+     * Fast 3x3 unsharp mask sharpening operating purely on integer arrays.
+     * Avoids halos via a deadzone [threshold] on flat paper areas.
+     */
+    private fun applyUnsharpMask(source: Bitmap, amount: Float, threshold: Int): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 4 || h < 4) return copyBitmap(source)
+
+        val total = w * h
+        val src = IntArray(total)
+        val dst = IntArray(total)
+        source.getPixels(src, 0, w, 0, 0, w, h)
+        System.arraycopy(src, 0, dst, 0, total)
+
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val i = row + x
+                val c = src[i]
+                val cr = (c shr 16) and 0xFF
+                val cg = (c shr 8) and 0xFF
+                val cb = c and 0xFF
+
+                val n1 = src[i - 1]
+                val n2 = src[i + 1]
+                val n3 = src[i - w]
+                val n4 = src[i + w]
+
+                val br = (((n1 shr 16) and 0xFF) + ((n2 shr 16) and 0xFF) + ((n3 shr 16) and 0xFF) + ((n4 shr 16) and 0xFF)) shr 2
+                val bg = (((n1 shr 8) and 0xFF) + ((n2 shr 8) and 0xFF) + ((n3 shr 8) and 0xFF) + ((n4 shr 8) and 0xFF)) shr 2
+                val bb = ((n1 and 0xFF) + (n2 and 0xFF) + (n3 and 0xFF) + (n4 and 0xFF)) shr 2
+
+                val dr = cr - br
+                val dg = cg - bg
+                val db = cb - bb
+
+                val nr = if (kotlin.math.abs(dr) >= threshold) (cr + dr * amount).roundToInt().coerceIn(0, 255) else cr
+                val ng = if (kotlin.math.abs(dg) >= threshold) (cg + dg * amount).roundToInt().coerceIn(0, 255) else cg
+                val nb = if (kotlin.math.abs(db) >= threshold) (cb + db * amount).roundToInt().coerceIn(0, 255) else cb
+                dst[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(dst, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun absDiffMax(r: Float, g: Float, b: Float): Float =
+        max(kotlin.math.abs(r - g), max(kotlin.math.abs(g - b), kotlin.math.abs(r - b)))
 
     private fun copyBitmap(source: Bitmap): Bitmap =
         source.copy(Bitmap.Config.ARGB_8888, false) ?: source

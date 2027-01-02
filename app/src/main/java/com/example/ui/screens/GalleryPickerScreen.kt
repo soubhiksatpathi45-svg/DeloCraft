@@ -90,7 +90,6 @@ import com.example.ui.components.DeloDropdownMenuItem
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.rememberDeloAdaptiveLayout
 import com.example.ui.theme.DeloMotion
-import com.example.ui.theme.LocalDeloDarkTheme
 import com.example.ui.theme.LocalDeloPalette
 import com.example.ui.viewmodel.SharedWorkspaceViewModel
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +118,6 @@ fun GalleryPickerScreen(
     var activeBucket by remember { mutableStateOf("All Images") }
     var showBucketMenu by remember { mutableStateOf(false) }
     var previewUri by remember { mutableStateOf<Uri?>(null) }
-    val isDark = LocalDeloDarkTheme.current
 
     fun ingestUris(uris: List<Uri>, defaultBucket: String) {
         if (uris.isEmpty()) return
@@ -190,8 +188,8 @@ fun GalleryPickerScreen(
 
     val palette = LocalDeloPalette.current
     val scheme = MaterialTheme.colorScheme
-    val bottomSurface = palette.barBg(isDark)
-    val cameraTileBg = if (isDark) palette.darkCardFill else scheme.primaryContainer.copy(alpha = 0.72f)
+    val bottomSurface = palette.darkBarBg
+    val cameraTileBg = palette.darkCardFill
     val cameraTileTint = scheme.primary
 
     LiquidGlassBackdrop {
@@ -240,8 +238,8 @@ fun GalleryPickerScreen(
             },
             bottomBar = {
                 Surface(
-                    tonalElevation = if (isDark) 0.dp else 4.dp,
-                    shadowElevation = if (isDark) 0.dp else 8.dp,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     color = bottomSurface
                 ) {
                     Column(
@@ -260,7 +258,7 @@ fun GalleryPickerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isDark) palette.darkCardFill else scheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .background(palette.darkCardFill)
                             ) {
                                 items(orderedSelection.toList(), key = { "sel_$it" }) { uri ->
                                     Box(
@@ -435,7 +433,7 @@ fun GalleryPickerScreen(
                                     .background(cameraTileBg)
                                     .border(
                                         1.dp,
-                                        if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outlineVariant,
+                                        Color.White.copy(alpha = 0.08f),
                                         RoundedCornerShape(10.dp)
                                     )
                                     .clickable(onClick = onOpenCamera)

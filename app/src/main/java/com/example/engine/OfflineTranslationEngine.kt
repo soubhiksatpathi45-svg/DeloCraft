@@ -217,14 +217,14 @@ class OfflineTranslationEngine(
             val maxChunkChars = if (profile.isBudgetTier) 450 else 800
             val chunks = splitIntoTranslationChunks(cleaned, maxChunkChars)
 
-            onStatus("Checking offline language pack…")
+            onStatus("Checking language pack…")
             ensurePairDownloaded(resolvedSource, targetCode, requireWifiForDownload).getOrThrow()
 
             val translatedChunks = ArrayList<String>(chunks.size)
             translatorMutex.withLock {
                 val translator = getOrCreateTranslatorLocked(resolvedSource, targetCode)
                 try {
-                    onStatus("Translating offline…")
+                    onStatus("Translating…")
                     chunks.forEachIndexed { idx, chunk ->
                         currentCoroutineContext().ensureActive()
                         onProgress(idx + 1, chunks.size)

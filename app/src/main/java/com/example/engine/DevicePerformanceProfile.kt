@@ -126,8 +126,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 6L * 1024L * 1024L,
                     maxParallelWorkers = 1,
                     reducedGlassEffects = true,
-                    splashDurationMs = 760L,
-                    navTransitionDurationMs = 280,
+                    splashDurationMs = 620L,
+                    navTransitionDurationMs = 180,
                     totalRamBytes = totalRamBytes
                 )
             } else {
@@ -152,8 +152,8 @@ data class DevicePerformanceProfile(
                     pdfBoxMaxHeapBytes = 32L * 1024L * 1024L,
                     maxParallelWorkers = cpuCores.coerceIn(2, 4),
                     reducedGlassEffects = false,
-                    splashDurationMs = 1050L,
-                    navTransitionDurationMs = 380,
+                    splashDurationMs = 820L,
+                    navTransitionDurationMs = 240,
                     totalRamBytes = totalRamBytes
                 )
             }

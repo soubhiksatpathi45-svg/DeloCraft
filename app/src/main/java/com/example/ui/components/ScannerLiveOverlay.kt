@@ -42,6 +42,7 @@ import com.example.domain.model.NormalizedPoint
 import com.example.engine.DocumentEdgeDetector
 import com.example.ui.theme.DeloMotion
 import com.example.ui.theme.DeloSuccess
+import com.example.ui.theme.LocalReducedGlassEffects
 import kotlin.math.hypot
 
 /**
@@ -60,9 +61,10 @@ fun LiveDocumentEdgeOverlay(
     modifier: Modifier = Modifier
 ) {
     val hasQuad = corners != null && corners.size == 4
+    val reducedEffects = LocalReducedGlassEffects.current
     val overlayAlpha by animateFloatAsState(
         targetValue = if (hasQuad) 1f else 0f,
-        animationSpec = tween(durationMillis = if (hasQuad) 220 else 320, easing = DeloMotion.SilkEase),
+        animationSpec = tween(durationMillis = if (reducedEffects) 80 else if (hasQuad) 220 else 300, easing = DeloMotion.SilkEase),
         label = "edge_overlay_alpha"
     )
     val activeColor by animateColorAsState(
@@ -71,9 +73,117 @@ fun LiveDocumentEdgeOverlay(
             stabilityProgress > 0.45f -> accentColor
             else -> Color.White
         },
-        animationSpec = tween(durationMillis = 220, easing = DeloMotion.SilkEase),
+        animationSpec = tween(durationMillis = if (reducedEffects) 80 else 200, easing = DeloMotion.SilkEase),
         label = "edge_overlay_color"
     )
+
+    // Keep last valid quad around during fade-out so exit animation never snaps
+    val lastValid = remember { arrayOf<List<NormalizedPoint>?>(null) }
+    if (hasQuad) lastValid[0] = corners
+
+    // Reuse Path allocations across frames to prevent GC jitter on live camera preview
+    val maskPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
+    val quadPath = remember { Path() }
+    val tickPath = remember { Path() }
+    val glowStroke = remember { Stroke(width = 10f, join = StrokeJoin.Round) }
+    val borderStroke = remember { Stroke(width = 3.6f, join = StrokeJoin.Round) }
+    val tickStroke = remember { Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val quadNorm = lastValid[0] ?: return@Canvas
+            if (overlayAlpha <= 0.01f || quadNorm.size != 4) return@Canvas
+
+            val pts = DocumentEdgeDetector.mapQuadToFillCenter(
+                corners = quadNorm,
+                imageAspectRatio = imageAspectRatio,
+                viewWidth = size.width,
+                viewHeight = size.height
+            )
+            val tl = pts[0]
+            val tr = pts[1]
+            val br = pts[2]
+            val bl = pts[3]
+
+            // Dim area outside the detected document
+            maskPath.reset()
+            maskPath.fillType = PathFillType.EvenOdd
+            maskPath.addRect(Rect(0f, 0f, size.width, size.height))
+            maskPath.moveTo(tl.x, tl.y)
+            maskPath.lineTo(tr.x, tr.y)
+            maskPath.lineTo(br.x, br.y)
+            maskPath.lineTo(bl.x, bl.y)
+            maskPath.close()
+            drawPath(
+                path = maskPath,
+                color = Color.Black.copy(alpha = (0.34f + 0.12f * stabilityProgress) * overlayAlpha)
+            )
+
+            quadPath.reset()
+            quadPath.moveTo(tl.x, tl.y)
+            quadPath.lineTo(tr.x, tr.y)
+            quadPath.lineTo(br.x, br.y)
+            quadPath.lineTo(bl.x, bl.y)
+            quadPath.close()
+
+            // Translucent fill tint inside the detected page
+            drawPath(
+                path = quadPath,
+                color = activeColor.copy(alpha = (0.09f + 0.08f * stabilityProgress) * overlayAlpha)
+            )
+
+            // Soft outer glow + crisp quad border
+            drawPath(
+                path = quadPath,
+                color = activeColor.copy(alpha = 0.28f * overlayAlpha),
+                style = glowStroke
+            )
+            drawPath(
+                path = quadPath,
+                color = activeColor.copy(alpha = 0.94f * overlayAlpha),
+                style = borderStroke
+            )
+
+            // Crisp L-shaped optical corner ticks at each vertex
+            val tickLen = (minOf(size.width, size.height) * 0.06f).coerceIn(22f, 44f)
+            for (i in 0 until 4) {
+                val curr = pts[i]
+                val prev = pts[(i + 3) % 4]
+                val next = pts[(i + 1) % 4]
+                val dirPrev = normalizeVec(prev - curr)
+                val dirNext = normalizeVec(next - curr)
+                tickPath.reset()
+                tickPath.moveTo(curr.x + dirPrev.x * tickLen, curr.y + dirPrev.y * tickLen)
+                tickPath.lineTo(curr.x, curr.y)
+                tickPath.lineTo(curr.x + dirNext.x * tickLen, curr.y + dirNext.y * tickLen)
+                drawPath(
+                    path = tickPath,
+                    color = activeColor.copy(alpha = overlayAlpha),
+                    style = tickStroke
+                )
+            }
+        }
+
+        if (!reducedEffects && hasQuad && stabilityProgress > 0.2f) {
+            if (corners.size == 4) {
+                LiveScanShimmerLine(
+                    corners = corners,
+                    imageAspectRatio = imageAspectRatio,
+                    activeColor = activeColor,
+                    overlayAlpha = overlayAlpha
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveScanShimmerLine(
+    corners: List<NormalizedPoint>,
+    imageAspectRatio: Float,
+    activeColor: Color,
+    overlayAlpha: Float
+) {
     val scanTransition = rememberInfiniteTransition(label = "edge_scan_shimmer")
     val shimmerT by scanTransition.animateFloat(
         initialValue = 0f,
@@ -84,17 +194,10 @@ fun LiveDocumentEdgeOverlay(
         ),
         label = "scan_shimmer_t"
     )
-
-    // Keep last valid quad around during fade-out so exit animation never snaps
-    val lastValid = remember { arrayOf<List<NormalizedPoint>?>(null) }
-    if (hasQuad) lastValid[0] = corners
-
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val quadNorm = lastValid[0] ?: return@Canvas
-        if (overlayAlpha <= 0.01f || quadNorm.size != 4) return@Canvas
-
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        if (overlayAlpha <= 0.01f || corners.size != 4) return@Canvas
         val pts = DocumentEdgeDetector.mapQuadToFillCenter(
-            corners = quadNorm,
+            corners = corners,
             imageAspectRatio = imageAspectRatio,
             viewWidth = size.width,
             viewHeight = size.height
@@ -103,88 +206,23 @@ fun LiveDocumentEdgeOverlay(
         val tr = pts[1]
         val br = pts[2]
         val bl = pts[3]
-
-        // Dim area outside the detected document
-        val maskPath = Path().apply {
-            fillType = PathFillType.EvenOdd
-            addRect(Rect(0f, 0f, size.width, size.height))
-            moveTo(tl.x, tl.y)
-            lineTo(tr.x, tr.y)
-            lineTo(br.x, br.y)
-            lineTo(bl.x, bl.y)
-            close()
-        }
-        drawPath(
-            path = maskPath,
-            color = Color.Black.copy(alpha = (0.34f + 0.12f * stabilityProgress) * overlayAlpha)
-        )
-
-        val quadPath = Path().apply {
-            moveTo(tl.x, tl.y)
-            lineTo(tr.x, tr.y)
-            lineTo(br.x, br.y)
-            lineTo(bl.x, bl.y)
-            close()
-        }
-
-        // Translucent fill tint inside the detected page
-        drawPath(
-            path = quadPath,
-            color = activeColor.copy(alpha = (0.09f + 0.08f * stabilityProgress) * overlayAlpha)
-        )
-
-        // Subtle optical scan line gliding top-to-bottom while tracking
-        if (stabilityProgress > 0.2f) {
-            val lPt = Offset(tl.x + (bl.x - tl.x) * shimmerT, tl.y + (bl.y - tl.y) * shimmerT)
-            val rPt = Offset(tr.x + (br.x - tr.x) * shimmerT, tr.y + (br.y - tr.y) * shimmerT)
-            drawLine(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        activeColor.copy(alpha = 0.65f * overlayAlpha),
-                        Color.Transparent
-                    ),
-                    start = lPt,
-                    end = rPt
+        val lPt = Offset(tl.x + (bl.x - tl.x) * shimmerT, tl.y + (bl.y - tl.y) * shimmerT)
+        val rPt = Offset(tr.x + (br.x - tr.x) * shimmerT, tr.y + (br.y - tr.y) * shimmerT)
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    activeColor.copy(alpha = 0.65f * overlayAlpha),
+                    Color.Transparent
                 ),
                 start = lPt,
-                end = rPt,
-                strokeWidth = 3.5f,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Soft outer glow + crisp quad border
-        drawPath(
-            path = quadPath,
-            color = activeColor.copy(alpha = 0.28f * overlayAlpha),
-            style = Stroke(width = 10f, join = StrokeJoin.Round)
+                end = rPt
+            ),
+            start = lPt,
+            end = rPt,
+            strokeWidth = 3.5f,
+            cap = StrokeCap.Round
         )
-        drawPath(
-            path = quadPath,
-            color = activeColor.copy(alpha = 0.94f * overlayAlpha),
-            style = Stroke(width = 3.6f, join = StrokeJoin.Round)
-        )
-
-        // Crisp L-shaped optical corner ticks at each vertex
-        val tickLen = (minOf(size.width, size.height) * 0.06f).coerceIn(22f, 44f)
-        for (i in 0 until 4) {
-            val curr = pts[i]
-            val prev = pts[(i + 3) % 4]
-            val next = pts[(i + 1) % 4]
-            val dirPrev = normalizeVec(prev - curr)
-            val dirNext = normalizeVec(next - curr)
-            val tPath = Path().apply {
-                moveTo(curr.x + dirPrev.x * tickLen, curr.y + dirPrev.y * tickLen)
-                lineTo(curr.x, curr.y)
-                lineTo(curr.x + dirNext.x * tickLen, curr.y + dirNext.y * tickLen)
-            }
-            drawPath(
-                path = tPath,
-                color = activeColor.copy(alpha = overlayAlpha),
-                style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
     }
 }
 

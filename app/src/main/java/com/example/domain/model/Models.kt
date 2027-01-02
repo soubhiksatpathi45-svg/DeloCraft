@@ -28,12 +28,6 @@ data class SortOption(
     val direction: SortDirection = SortDirection.DESCENDING
 )
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("System Default"),
-    LIGHT("Light"),
-    DARK("Dark")
-}
-
 enum class ColorPalette(val label: String, val tagline: String) {
     IMPERIAL_NAVY("Imperial Navy", "Midnight blue, ruby & gold"),
     EMERALD_ATELIER("Emerald Atelier", "Forest emerald & bronze"),
@@ -416,7 +410,6 @@ data class PdfPageStroke(
 
 @Immutable
 data class AppPreferences(
-    val themeMode: ThemeMode = ThemeMode.DARK,
     val colorPalette: ColorPalette = ColorPalette.IMPERIAL_NAVY,
     val motionStyle: MotionStyle = MotionStyle.FLUID,
     val glassSurfaceStyle: GlassSurfaceStyle = GlassSurfaceStyle.FROSTED,

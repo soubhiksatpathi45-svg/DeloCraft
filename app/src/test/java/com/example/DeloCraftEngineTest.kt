@@ -863,16 +863,15 @@ class DeloCraftEngineTest {
 
         val prefsRepo = com.example.data.local.PreferencesRepository(context)
         val initial = prefsRepo.preferences.first()
-        assertEquals(com.example.domain.model.ThemeMode.DARK, initial.themeMode)
         assertEquals(CompressionTier.MEDIUM, initial.defaultCompression)
         assertEquals(com.example.domain.model.PerformanceMode.AUTO, initial.performanceMode)
     }
 
     @Test
-    fun `version name is 3_2_5 and parsePageRanges handles out-of-bounds safely`() = runTest {
-        assertEquals("3.2.5", BuildConfig.VERSION_NAME)
+    fun `version name is 3_2_6 and parsePageRanges handles out-of-bounds safely`() = runTest {
+        assertEquals("3.2.6", BuildConfig.VERSION_NAME)
         assertEquals(
-            "DeloCraft v3.2.5",
+            "DeloCraft v3.2.6",
             context.getString(com.example.R.string.app_version_label, BuildConfig.VERSION_NAME)
         )
 

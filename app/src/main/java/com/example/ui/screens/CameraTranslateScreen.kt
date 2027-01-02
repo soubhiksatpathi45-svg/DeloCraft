@@ -53,7 +53,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -255,10 +255,10 @@ fun CameraTranslateScreen(
                     detectedSourceLabel = OfflineTranslationEngine.languageLabel(resolvedSrc)
                     translatedBlocks = items
                     refreshModelStatus()
-                    statusNotice = "Translated ${items.size} block(s) offline"
+                    statusNotice = "Translated ${items.size} block(s)"
                 }.onFailure { err ->
                     if (err is CancellationException) throw err
-                    statusNotice = err.message ?: "Download language pack online once to translate offline."
+                    statusNotice = err.message ?: "Download this language pack once to translate on device."
                 }
             } finally {
                 isProcessingSnapshot = false
@@ -366,7 +366,7 @@ fun CameraTranslateScreen(
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Offline Camera Translate",
+                    text = "Camera Translate",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -519,7 +519,7 @@ fun CameraTranslateScreen(
                                                 mainHandler.post {
                                                     if (!isDisposed.get() && !currentFrozen) {
                                                         statusNotice = err.message
-                                                            ?: "Tap a language pack to download offline data."
+                                                            ?: "Tap a language pack to download it to your device."
                                                     }
                                                 }
                                             }
@@ -660,7 +660,7 @@ fun CameraTranslateScreen(
                             onClick = { showModelsDialog = true },
                             modifier = Modifier.testTag("cam_translate_models")
                         ) {
-                            Icon(Icons.Filled.Storage, contentDescription = "Manage offline packs", tint = Color.White)
+                            Icon(Icons.Filled.Storage, contentDescription = "Manage language packs", tint = Color.White)
                         }
                     }
                 }
@@ -808,7 +808,10 @@ fun CameraTranslateScreen(
                             modifier = Modifier.weight(1f, fill = false),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(translatedBlocks) { item ->
+                            itemsIndexed(
+                                items = translatedBlocks,
+                                key = { idx, item -> "${idx}_${item.bounds.hashCode()}_${item.original.hashCode()}" }
+                            ) { _, item ->
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
